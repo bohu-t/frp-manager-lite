@@ -35,7 +35,7 @@ import urllib.parse
 import threading
 
 APP_NAME = "frp-manager-lite"
-APP_VERSION = os.getenv("FML_PANEL_VERSION", "2.1.15")  # 面板版本，不是 frp 版本
+APP_VERSION = os.getenv("FML_PANEL_VERSION", "2.1.17")  # 面板版本，不是 frp 版本
 SERVER_START_TS = time.time()  # 进程启动时间，用于计算面板运行时间
 FRP_CLIENT_VERSION = os.getenv("FRP_CLIENT_VERSION", os.getenv("FRP_VERSION", "0.66.0"))
 BASE_DIR = Path(__file__).resolve().parent
@@ -85,10 +85,32 @@ PROVIDER_COMMISSION_PCT = float(os.getenv("FML_PROVIDER_COMMISSION", "10") or "1
 PROVIDER_SETTLE_DAYS = float(os.getenv("FML_PROVIDER_SETTLE_DAYS", "7") or "7")
 NODE_OFFLINE_SUSPEND_HOURS = float(os.getenv("FML_NODE_OFFLINE_SUSPEND_HOURS", "6") or "6")
 REGISTER_RATE_LIMIT = 5
+# 人机验证（Cloudflare Turnstile）：两把 key 都配好才启用
+TURNSTILE_SITE_KEY = os.getenv("FML_TURNSTILE_SITE_KEY", "").strip()
+TURNSTILE_SECRET = os.getenv("FML_TURNSTILE_SECRET", "").strip()
+# 注册防滥用：单 IP / 单网段每日上限，全站邮件验证码日上限
+REGISTER_MAX_PER_IP_DAY = max(1, int(os.getenv("FML_REGISTER_MAX_PER_IP_DAY", "1") or "1"))
+REGISTER_MAX_PER_SUBNET_DAY = max(1, int(os.getenv("FML_REGISTER_MAX_PER_SUBNET_DAY", "3") or "3"))
+EMAIL_CODE_DAILY_LIMIT = max(0, int(os.getenv("FML_EMAIL_CODE_DAILY_LIMIT", "50") or "50"))
+_TEMP_MAIL_DOMAINS = (
+    "mailinator.com,guerrillamail.com,10minutemail.com,temp-mail.org,tempmail.com,"
+    "yopmail.com,sharklasers.com,trashmail.com,discard.email,getnada.com,maildrop.cc,"
+    "mintemail.com,spam4.me,throwawaymail.com,fakeinbox.com,tempmailo.com,mailnesia.com,"
+    "emailondeck.com,moakt.com,mohmal.com,dropmail.me,harakirimail.com"
+)
+# 默认只允许常用邮箱域名注册（可用 FML_EMAIL_DOMAIN_ALLOW 覆盖，置空则不再限制）
+_DEFAULT_ALLOW_DOMAINS = (
+    "qq.com,163.com,126.com,gmail.com,outlook.com,icloud.com"
+)
+EMAIL_DOMAIN_DENY = {d.strip().lower() for d in os.getenv("FML_EMAIL_DOMAIN_DENY", _TEMP_MAIL_DOMAINS).split(",") if d.strip()}
+EMAIL_DOMAIN_ALLOW = {d.strip().lower() for d in os.getenv("FML_EMAIL_DOMAIN_ALLOW", _DEFAULT_ALLOW_DOMAINS).split(",") if d.strip()}
 # 开放注册：不要求邀请码；默认值由环境变量控制，dev 可开，生产保持关闭
 OPEN_REGISTRATION = os.getenv("FML_OPEN_REGISTRATION", "0").strip().lower() in ("1", "true", "yes", "on")
 OPEN_REGISTRATION_MAX_PORTS = max(0, min(100, int(os.getenv("FML_OPEN_REGISTRATION_MAX_PORTS", "0") or "0")))
 OPEN_REGISTRATION_EXPIRES_DAYS = max(0, min(3650, int(os.getenv("FML_OPEN_REGISTRATION_EXPIRES_DAYS", "30") or "30")))
+# 试用账号的限速（KiB/s，1280≈10Mbps）与流量上限（GB，0=不限）
+OPEN_REGISTRATION_BANDWIDTH_KBPS = max(0, int(os.getenv("FML_OPEN_REGISTRATION_BANDWIDTH_KBPS", "0") or "0"))
+OPEN_REGISTRATION_TRAFFIC_GB = max(0, int(os.getenv("FML_OPEN_REGISTRATION_TRAFFIC_GB", "0") or "0"))
 CSRF_TTL = 2 * 3600
 NODE_CHECK_TIMEOUT = float(os.getenv("FML_NODE_CHECK_TIMEOUT", "1.5"))
 NODE_CHECK_MAX_WORKERS = int(os.getenv("FML_NODE_CHECK_MAX_WORKERS", "16"))
@@ -2493,6 +2515,7 @@ def start_plan_usage_loop() -> None:
                 auto_renew_plans_once()
                 accrue_provider_income_once()
                 expire_plans_once()
+                enforce_trial_limits_once()
                 remind_stale_tickets_once(24)
                 remind_user_plans_once()
                 with db() as conn:
@@ -2662,6 +2685,78 @@ def user_over_traffic_limit(user: sqlite3.Row) -> bool:
     return used is not None and used >= limit
 
 
+def user_total_traffic_bytes(conn: sqlite3.Connection, user: sqlite3.Row) -> int:
+    """试用账号自创建以来的累计流量（字节）。"""
+    since = int(row_val(user, "created_at", 0) or 0)
+    # traffic_samples.bytes 是当日累计快照，按「每日每端口取最大值」再求和才是真实总量
+    row = conn.execute(
+        """SELECT COALESCE(SUM(mx),0) AS total FROM (
+               SELECT MAX(bytes) AS mx FROM traffic_samples
+               WHERE user_id=? AND ts>=?
+               GROUP BY day, proxy_type, node_id, remote_port
+           )""",
+        (int(user["id"]), since),
+    ).fetchone()
+    return int(row["total"] or 0)
+
+
+def trial_limit_reason(conn: sqlite3.Connection, user: sqlite3.Row) -> str:
+    """返回停用原因；未超限返回空串。"""
+    exp = int(row_val(user, "expires_at", 0) or 0)
+    if exp > 0 and exp <= now():
+        return "试用到期"
+    limit = int(row_val(user, "traffic_limit_bytes", 0) or 0)
+    if limit > 0 and user_total_traffic_bytes(conn, user) >= limit:
+        return "流量用尽"
+    return ""
+
+
+def frps_dashboard_delete(path: str, node: sqlite3.Row | dict[str, Any] | None = None) -> int:
+    """尽力删除 frps 上的在线代理，失败不抛异常。"""
+    url = node_dashboard_url(node) if node is not None else FRPS_DASHBOARD_URL
+    url = str(url or "").rstrip("/")
+    if not url:
+        return 0
+    req = urllib.request.Request(f"{url}{path}", method="DELETE")
+    user, password = node_dashboard_auth(node) if node is not None else (FRPS_DASHBOARD_USER, FRPS_DASHBOARD_PASSWORD)
+    if user or password:
+        raw = f"{user}:{password}".encode("utf-8")
+        req.add_header("Authorization", "Basic " + base64.b64encode(raw).decode("ascii"))
+    try:
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            return int(getattr(resp, "status", 200))
+    except Exception:
+        return 0
+
+
+def enforce_trial_limits_once() -> int:
+    """试用账号：到期或流量用尽即停用，并回收端口/隧道。"""
+    disabled = 0
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM users WHERE role='user' AND active=1 AND (expires_at>0 OR traffic_limit_bytes>0)"
+        ).fetchall()
+        for u in rows:
+            reason = trial_limit_reason(conn, u)
+            if not reason:
+                continue
+            node = conn.execute("SELECT * FROM nodes WHERE id=?", (int(u["node_id"] or 0),)).fetchone()
+            tunnels = conn.execute("SELECT * FROM tunnels WHERE user_id=?", (int(u["id"]),)).fetchall()
+            for t in tunnels:
+                name = f"{u['username']}.{t['name']}"
+                frps_dashboard_delete(f"/api/proxy/{t['proxy_type']}/{urllib.parse.quote(name)}", node)
+            conn.execute("DELETE FROM tunnels WHERE user_id=?", (int(u["id"]),))
+            conn.execute("UPDATE ports SET user_id=NULL WHERE user_id=?", (int(u["id"]),))
+            conn.execute("DELETE FROM user_plan_ports WHERE user_id=?", (int(u["id"]),))
+            conn.execute("UPDATE users SET active=0, ban_reason=? WHERE id=?", (reason, int(u["id"])))
+            notify_user(conn, int(u["id"]), "trial_ended",
+                        f"试用已结束：{reason}",
+                        f"账号已停用（{reason}）。如需继续使用，请在面板购买套餐。",
+                        "")
+            disabled += 1
+    return disabled
+
+
 def frps_admin_dashboard(page: int = 1, page_size: int = 20, username: str = "") -> dict[str, Any]:
     try:
         page = max(1, int(page or 1))
@@ -2805,6 +2900,15 @@ def init_db() -> None:
                 used INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS register_ips (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ip TEXT NOT NULL,
+                subnet TEXT NOT NULL DEFAULT '',
+                username TEXT NOT NULL DEFAULT '',
+                email TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_register_ips_created ON register_ips(created_at);
             CREATE TABLE IF NOT EXISTS software_license (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 license_key TEXT NOT NULL,
@@ -3491,7 +3595,7 @@ def create_software_license_keys_batch(note: str, plan: str, expires_days: int, 
     return True, f"已生成 {len(keys)} 个软件授权码", keys
 
 
-def register_open_account(username: str, password: str, node_id: int, email: str = "", code: str = "") -> tuple[bool, str]:
+def register_open_account(username: str, password: str, node_id: int, email: str = "", code: str = "", ip: str = "") -> tuple[bool, str]:
     username = username.strip()
     email = str(email or "").strip()
     if not OPEN_REGISTRATION:
@@ -3504,14 +3608,28 @@ def register_open_account(username: str, password: str, node_id: int, email: str
         return False, "请填写正确的邮箱地址"
     if not str(code or "").strip():
         return False, "请填写邮箱验证码"
+    norm_email = normalize_email(email)
+    ok_dom, dom_msg = email_domain_allowed(norm_email)
+    if not ok_dom:
+        return False, dom_msg
+    if ip:
+        ok_ip, ip_msg = register_ip_allowed(ip)
+        if not ok_ip:
+            return False, ip_msg
     ok_code, msg_code = verify_registration_code(username, email, code)
     if not ok_code:
         return False, msg_code
     with db() as conn:
-        if conn.execute("SELECT id FROM users WHERE lower(email)=lower(?) AND email!=''", (email,)).fetchone():
+        taken = [r["email"] for r in conn.execute("SELECT email FROM users WHERE email!=''").fetchall()]
+        if any(normalize_email(e) == norm_email for e in taken):
             return False, "该邮箱已被注册"
         node = conn.execute("SELECT * FROM nodes WHERE id=? AND active=1", (node_id,)).fetchone() if node_id else None
         if not node:
+            # 未指定节点时自动选第一个可用节点，否则试用账号拿不到端口
+            node = conn.execute("SELECT * FROM nodes WHERE active=1 ORDER BY id LIMIT 1").fetchone()
+        if node:
+            node_id = int(node["id"])
+        else:
             node_id = None
         max_ports = OPEN_REGISTRATION_MAX_PORTS
         free_ports = available_ports_for_assignment(conn, node_id, max_ports) if node and max_ports else []
@@ -3519,13 +3637,16 @@ def register_open_account(username: str, password: str, node_id: int, email: str
             return False, f"端口池不足，只剩 {len(free_ports)} 个可用端口"
         user_expires_at = now() + OPEN_REGISTRATION_EXPIRES_DAYS * 86400 if OPEN_REGISTRATION_EXPIRES_DAYS > 0 else 0
         try:
-            cur = insert_user_record(conn, username, password_hash(password), "user", secrets.token_urlsafe(24), max_ports, user_expires_at, node_id, 0, 0, email)
+            cur = insert_user_record(conn, username, password_hash(password), "user", secrets.token_urlsafe(24), max_ports, user_expires_at, node_id,
+                                     OPEN_REGISTRATION_TRAFFIC_GB * 1024 ** 3, OPEN_REGISTRATION_BANDWIDTH_KBPS, email)
         except sqlite3.IntegrityError as exc:
             if "users.username" in str(exc) or "username" in str(exc).lower():
                 return False, "用户名已存在"
             print(f"[register] database integrity error: {exc}", flush=True)
             return False, "注册失败，请稍后重试"
         user_id = cur.lastrowid
+        if ip:
+            record_register_ip(conn, ip, username, email)
         if free_ports:
             conn.executemany("UPDATE ports SET user_id=? WHERE node_id=? AND port=?", [(user_id, node_id, r["port"]) for r in free_ports])
     detail = f"地区节点：{node['region']} / {node['name']}，已分配 {max_ports} 个端口" if node else "暂未绑定节点和端口"
@@ -3926,6 +4047,141 @@ def rate_limit_check(key: str, limit: int, window: int = RATE_WINDOW) -> tuple[b
             return False, max(1, reset_at - ts)
         conn.execute("UPDATE rate_limits SET count=count+1 WHERE key=?", (key,))
         return True, 0
+
+
+def bj_day_start(ts: int | None = None) -> int:
+    """北京时间当日 0 点的时间戳。"""
+    ts = now() if ts is None else ts
+    return (ts + 8 * 3600) // 86400 * 86400 - 8 * 3600
+
+
+def normalize_email(email: str) -> str:
+    """归一化邮箱：小写、去 +tag，Gmail 去本地部分的点。"""
+    email = str(email or "").strip().lower()
+    if "@" not in email:
+        return email
+    local, domain = email.rsplit("@", 1)
+    local = local.split("+", 1)[0]
+    if domain in {"gmail.com", "googlemail.com"}:
+        local = local.replace(".", "")
+    return f"{local}@{domain}"
+
+
+def email_domain_of(email: str) -> str:
+    email = str(email or "").strip().lower()
+    return email.rsplit("@", 1)[1] if "@" in email else ""
+
+
+def email_domain_allowed(email: str) -> tuple[bool, str]:
+    domain = email_domain_of(email)
+    if EMAIL_DOMAIN_ALLOW and domain not in EMAIL_DOMAIN_ALLOW:
+        return False, "该邮箱不支持注册，请使用 QQ / 163 / 126 / Gmail / Outlook / iCloud 邮箱"
+    if domain in EMAIL_DOMAIN_DENY:
+        return False, "不支持临时邮箱注册，请使用常用邮箱"
+    return True, ""
+
+
+def ip_and_subnet(ip: str) -> tuple[str, str]:
+    try:
+        addr = ipaddress.ip_address(str(ip or "").strip())
+    except ValueError:
+        return str(ip or ""), str(ip or "")
+    prefix = 24 if addr.version == 4 else 64
+    return str(addr), str(ipaddress.ip_network(f"{addr}/{prefix}", strict=False))
+
+
+def turnstile_settings(conn: sqlite3.Connection | None = None) -> tuple[str, str, bool]:
+    """返回 (site_key, secret, disabled)；面板设置优先，环境变量兼容回退。"""
+    def _read(c: sqlite3.Connection) -> tuple[str, str, bool]:
+        site = setting_get(c, "turnstile.site_key", TURNSTILE_SITE_KEY).strip()
+        secret = setting_get(c, "turnstile.secret", TURNSTILE_SECRET).strip()
+        disabled = setting_get(c, "turnstile.disabled", "0").strip() == "1"
+        return site, secret, disabled
+    if conn is not None:
+        return _read(conn)
+    with db() as c:
+        return _read(c)
+
+
+def turnstile_public(conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    site, secret, disabled = turnstile_settings(conn)
+    enabled = bool(site and secret and not disabled)
+    preview = ""
+    if secret:
+        preview = (secret[:4] + "…" + secret[-4:]) if len(secret) >= 12 else "已设置"
+    return {
+        "enabled": enabled,
+        "site_key": site if enabled else "",
+        "configured": bool(site or secret),
+        "disabled": disabled,
+        "secret_set": bool(secret),
+        "secret_preview": preview,
+    }
+
+
+def turnstile_enabled() -> bool:
+    site, secret, disabled = turnstile_settings()
+    return bool(site and secret and not disabled)
+
+
+def verify_turnstile(token: str, ip: str = "") -> tuple[bool, str]:
+    """校验 Cloudflare Turnstile；未配置或已关闭时直接放行。"""
+    site, secret, disabled = turnstile_settings()
+    if not site or not secret or disabled:
+        return True, ""
+    token = str(token or "").strip()
+    if not token:
+        return False, "请先完成人机验证"
+    payload = {"secret": secret, "response": token}
+    if ip:
+        payload["remoteip"] = ip
+    req = urllib.request.Request(
+        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        data=urllib.parse.urlencode(payload).encode("utf-8"),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            result = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        return False, "人机验证服务暂时不可用，请稍后重试"
+    if not result.get("success"):
+        return False, "人机验证失败，请重新验证"
+    return True, ""
+
+
+def email_code_quota_exceeded() -> bool:
+    """全站每日发送验证码上限，保护 SMTP 发信额度。"""
+    if EMAIL_CODE_DAILY_LIMIT <= 0:
+        return False
+    with db() as conn:
+        row = conn.execute("SELECT count(*) AS c FROM email_codes WHERE created_at>=?", (bj_day_start(),)).fetchone()
+    return int(row["c"] or 0) >= EMAIL_CODE_DAILY_LIMIT
+
+
+def register_ip_allowed(ip: str) -> tuple[bool, str]:
+    """同一 IP / 同一网段的每日注册上限。"""
+    addr, subnet = ip_and_subnet(ip)
+    day_start = bj_day_start()
+    with db() as conn:
+        if addr:
+            cnt_ip = conn.execute("SELECT count(*) AS c FROM register_ips WHERE ip=? AND created_at>=?", (addr, day_start)).fetchone()
+            if int(cnt_ip["c"] or 0) >= REGISTER_MAX_PER_IP_DAY:
+                return False, "该网络今天注册的账号已达上限，请明天再试"
+        if subnet:
+            cnt_sub = conn.execute("SELECT count(*) AS c FROM register_ips WHERE subnet=? AND created_at>=?", (subnet, day_start)).fetchone()
+            if int(cnt_sub["c"] or 0) >= REGISTER_MAX_PER_SUBNET_DAY:
+                return False, "该网络今天注册的账号已达上限，请明天再试"
+    return True, ""
+
+
+def record_register_ip(conn: sqlite3.Connection, ip: str, username: str, email: str) -> None:
+    addr, subnet = ip_and_subnet(ip)
+    conn.execute(
+        "INSERT INTO register_ips(ip, subnet, username, email, created_at) VALUES(?,?,?,?,?)",
+        (addr, subnet, username, normalize_email(email), now()),
+    )
 
 
 def user_instance_tunnels(conn: sqlite3.Connection, user_id: int, node_id: int, plan_id: int = 0) -> list[sqlite3.Row] | None:
@@ -6578,6 +6834,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/registration-status":
             self.send_json({"ok": True, "open_registration": OPEN_REGISTRATION, "max_ports": OPEN_REGISTRATION_MAX_PORTS, "expires_days": OPEN_REGISTRATION_EXPIRES_DAYS})
             return
+        if path == "/api/security/turnstile":
+            pub = turnstile_public()
+            self.send_json({"ok": True, "enabled": pub["enabled"], "site_key": pub["site_key"]})
+            return
         if path == "/api/nodes":
             with db() as conn:
                 self.send_json({"ok": True, "nodes": list_public_nodes(conn, active_only=True)})
@@ -7354,6 +7614,7 @@ class Handler(BaseHTTPRequestHandler):
                 "has_setup_key": False if self.is_demo_user() else bool(effective_setup_key()),
                 "setup_key_source": "" if self.is_demo_user() else setup_key_source(),
                 "smtp": smtp_public(smtp_config(conn)),
+                "turnstile": turnstile_public(conn),
                 "payment": payment_public(payment_config(conn)),
                 "plans": list_plans(conn, active_only=False),
                 "notify": notify_public(notify_config(conn)),
@@ -7409,6 +7670,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not ok_user:
                     self.send_json({"ok": False, "error": f"该账号登录尝试过多，请 {retry_user} 秒后再试", "retry_after": retry_user}, 429)
                     return
+            ok_ts, ts_msg = verify_turnstile(data.get("turnstile_token"), client_ip(self))
+            if not ok_ts:
+                self.send_json({"ok": False, "error": ts_msg}, 400)
+                return
             with db() as conn:
                 user = conn.execute("SELECT * FROM users WHERE username=?", (str(data.get("username", "")),)).fetchone()
             if not user or not verify_password(str(data.get("password", "")), user["password_hash"]):
@@ -7445,6 +7710,18 @@ class Handler(BaseHTTPRequestHandler):
             if not email or "@" not in email or len(email) < 5 or len(email) > 120:
                 self.send_json({"ok": False, "error": "请填写正确的邮箱地址"}, 400)
                 return
+            ok_ts, ts_msg = verify_turnstile(data.get("turnstile_token"), client_ip(self))
+            if not ok_ts:
+                self.send_json({"ok": False, "error": ts_msg}, 400)
+                return
+            norm_email = normalize_email(email)
+            ok_dom, dom_msg = email_domain_allowed(norm_email)
+            if not ok_dom:
+                self.send_json({"ok": False, "error": dom_msg}, 400)
+                return
+            if email_code_quota_exceeded():
+                self.send_json({"ok": False, "error": "今日验证码发送已达上限，请明天再试或联系管理员"}, 429)
+                return
             with db() as conn:
                 if not smtp_configured(conn):
                     self.send_json({"ok": False, "error": "邮件服务未配置，请联系管理员"}, 400)
@@ -7452,7 +7729,8 @@ class Handler(BaseHTTPRequestHandler):
                 if conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone():
                     self.send_json({"ok": False, "error": "用户名已存在"}, 400)
                     return
-                if conn.execute("SELECT id FROM users WHERE lower(email)=lower(?) AND email!=''", (email,)).fetchone():
+                taken = [r["email"] for r in conn.execute("SELECT email FROM users WHERE email!=''").fetchall()]
+                if any(normalize_email(e) == norm_email for e in taken):
                     self.send_json({"ok": False, "error": "该邮箱已被注册"}, 400)
                     return
                 last = conn.execute("SELECT created_at FROM email_codes WHERE username=? ORDER BY id DESC LIMIT 1", (username,)).fetchone()
@@ -7475,7 +7753,16 @@ class Handler(BaseHTTPRequestHandler):
             if not ok_rate:
                 self.send_json({"ok": False, "error": f"注册尝试过多，请 {retry_after} 秒后再试", "retry_after": retry_after}, 429)
                 return
-            ok, msg = register_open_account(str(data.get("username", "")), str(data.get("password", "")), int(data.get("node_id", 0)), str(data.get("email", "")), str(data.get("code", "")))
+            client = client_ip(self)
+            ok_ts, ts_msg = verify_turnstile(data.get("turnstile_token"), client)
+            if not ok_ts:
+                self.send_json({"ok": False, "error": ts_msg}, 400)
+                return
+            ok_ip, ip_msg = register_ip_allowed(client)
+            if not ok_ip:
+                self.send_json({"ok": False, "error": ip_msg}, 429)
+                return
+            ok, msg = register_open_account(str(data.get("username", "")), str(data.get("password", "")), int(data.get("node_id", 0)), str(data.get("email", "")), str(data.get("code", "")), client)
             self.send_json({"ok": ok, "message": msg, "error": None if ok else msg}, 200 if ok else 400)
             return
 
@@ -8187,6 +8474,8 @@ class Handler(BaseHTTPRequestHandler):
             self.admin_payment_config_save(data)
         elif path == "/api/admin/smtp-config":
             self.admin_smtp_config_save(user, data)
+        elif path == "/api/admin/turnstile":
+            self.admin_turnstile_save(user, data)
         elif path == "/api/admin/smtp-test":
             self.admin_smtp_test(user, data)
         elif path == "/api/admin/bncr-config":
@@ -8797,6 +9086,28 @@ class Handler(BaseHTTPRequestHandler):
         audit("smtp_config_update", admin, None, None, "", f"更新邮件设置：{host}:{port} user={user}")
         self.send_json({"ok": True, "message": "邮件设置已保存", "smtp": smtp_public(cfg)})
 
+    def admin_turnstile_save(self, admin: sqlite3.Row, data: dict[str, Any]) -> None:
+        if not self.require_admin():
+            return
+        site_key = str(data.get("site_key", "")).strip()
+        secret = str(data.get("secret", "")).strip()
+        disabled = "1" if str(data.get("disabled", "0")) in ("1", "true", "True", "on") else "0"
+        clear = str(data.get("clear", "")) in ("1", "true", "True", "on")
+        with db() as conn:
+            if clear:
+                setting_set(conn, "turnstile.site_key", "")
+                setting_set(conn, "turnstile.secret", "")
+                setting_set(conn, "turnstile.disabled", "0")
+            else:
+                setting_set(conn, "turnstile.site_key", site_key)
+                if secret:
+                    setting_set(conn, "turnstile.secret", secret)
+                setting_set(conn, "turnstile.disabled", disabled)
+            pub = turnstile_public(conn)
+        audit("turnstile_config_update", admin, None, None, "", f"人机验证={'启用' if pub['enabled'] else '未启用'} clear={clear}")
+        msg = "人机验证已清除" if clear else ("人机验证已开启" if pub["enabled"] else "已保存，尚未生效（需填完 Site Key 和 Secret Key 并开启）")
+        self.send_json({"ok": True, "message": msg, "turnstile": pub})
+
     def admin_smtp_test(self, admin: sqlite3.Row, data: dict[str, Any]) -> None:
         if not self.require_admin():
             return
@@ -9196,6 +9507,8 @@ class Handler(BaseHTTPRequestHandler):
                     reject, reason = True, "unknown, disabled or expired user"
                 elif user_over_traffic_limit(user):
                     reject, reason = True, "daily traffic quota exceeded"
+                elif trial_limit_reason(conn, user):
+                    reject, reason = True, "trial expired or traffic quota exhausted"
                 elif not panel_token or not hmac.compare_digest(panel_token, user["token"]):
                     reject, reason = True, "invalid panel token"
                 elif callback_node_id is not None:

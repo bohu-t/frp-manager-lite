@@ -2660,3 +2660,10 @@ input[type="password"]::-ms-reveal,
 input[type="password"]::-ms-clear{display:none!important}
 input[type="password"]::-webkit-textfield-decoration-container{display:none!important}
 input[type="password"]::-webkit-credentials-auto-fill-button{display:none!important;visibility:hidden;pointer-events:none}
+
+/* 人机验证容器 */
+.turnstile-box{margin:4px 0 12px}
+
+/* 设置页复选框行 */
+.checkbox-line{display:flex;align-items:center;gap:8px;font-weight:500}
+.checkbox-line input[type=checkbox]{width:auto;margin:0}

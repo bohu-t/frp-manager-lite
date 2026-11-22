@@ -1283,17 +1283,22 @@ async function renderLogin(){
       <form id="loginForm" class="stack-form auth-login-form">
         <div class="input-group"><label class="input-label" for="loginUsername">用户名</label><div class="auth-input-wrap"><span class="auth-input-icon">${iconSvg('user')}</span><input id="loginUsername" class="input-ios" name="username" autocomplete="username" placeholder="请输入用户名" required></div></div>
         <div class="input-group"><label class="input-label" for="loginPassword">密码</label><div class="auth-input-wrap"><span class="auth-input-icon">${iconSvg('lock')}</span><input id="loginPassword" class="input-ios auth-password-input" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required><button type="button" class="auth-password-toggle" onclick="togglePasswordVisibility('loginPassword', this)" aria-label="显示密码" title="显示密码">${iconSvg('eye')}</button></div></div>
+        <div id="loginTurnstile" class="turnstile-box"></div>
         <p><button class="wide auth-submit">登录</button></p>
       </form>`,
       `<div class="auth-switch">${registerLink}<a class="auth-link" href="#" onclick="renderForgotPassword();return false;">忘记密码？</a></div>`, nodes);
+  FMLTurnstile.init('#loginTurnstile', 'login');
   document.querySelector('#loginForm').onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
+    const payload = {username:fd.get('username'), password:fd.get('password')};
+    if(!await FMLTurnstile.append(payload, '#loginTurnstile')){ show('请先完成人机验证', true); return; }
     try{
-      const data = await api('/api/login', {method:'POST', body:{username:fd.get('username'), password:fd.get('password')}});
+      const data = await api('/api/login', {method:'POST', body:payload});
       currentUser = data.user; setNav(); await loadDashboard();
       if(currentUser && currentUser.role !== 'admin') showLegalNotice();
     }catch(err){
+      FMLTurnstile.reset('#loginTurnstile');
       if(err.message === 'software_license_required'){
         softwareLicense = err.data?.license || softwareLicense;
         setNav();
@@ -1324,8 +1329,10 @@ async function renderRegister(){
         <div class="input-group"><label class="input-label" for="registerPassword2">确认密码</label><div class="auth-input-wrap"><span class="auth-input-icon">${iconSvg('lock')}</span><input id="registerPassword2" class="input-ios auth-password-input" name="password2" type="password" autocomplete="new-password" minlength="6" placeholder="请再次输入密码" required><button type="button" class="auth-password-toggle" onclick="togglePasswordVisibility('registerPassword2', this)" aria-label="显示密码" title="显示密码">${iconSvg('eye')}</button></div></div>
         <div class="input-group"><label class="input-label" for="registerEmail">邮箱</label><div class="auth-input-wrap"><span class="auth-input-icon">${iconSvg('mail')}</span><input id="registerEmail" class="input-ios" name="email" type="email" autocomplete="email" placeholder="请输入邮箱，用于接收验证码" required></div></div>
         <div class="input-group"><label class="input-label" for="registerCode">邮箱验证码</label><div class="row" style="gap:8px"><input id="registerCode" class="input-ios" name="code" inputmode="numeric" maxlength="6" placeholder="6 位验证码" required style="flex:1;min-width:0"><button type="button" class="secondary" id="registerCodeBtn" onclick="sendRegisterCode()">获取验证码</button></div></div>
+        <div id="registerTurnstile" class="turnstile-box"></div>
         <p class="row"><button>注册</button><button type="button" class="secondary" onclick="renderLogin()">返回登录</button></p>
       </form>`, '');
+  FMLTurnstile.init('#registerTurnstile', 'register');
   document.querySelector('#registerForm').onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -1334,11 +1341,13 @@ async function renderRegister(){
     if(pwd !== pwd2){ show('两次输入的密码不一致', true); return; }
     if(pwd.length < 6){ show('密码至少 6 位', true); return; }
     fd.delete('password2');
+    const payload = Object.fromEntries(fd);
+    if(!await FMLTurnstile.append(payload, '#registerTurnstile')){ show('请先完成人机验证', true); return; }
     try{
-      const r = await api('/api/register', {method:'POST', body:Object.fromEntries(fd)});
+      const r = await api('/api/register', {method:'POST', body:payload});
       show(r.message || '注册成功，请登录');
       renderLogin();
-    }catch(err){ show(err.message, true); }
+    }catch(err){ FMLTurnstile.reset('#registerTurnstile'); show(err.message, true); }
   };
 }
 
@@ -3369,9 +3378,11 @@ async function sendRegisterCode(){
   const email = e ? e.value.trim() : '';
   if(!name){ show('请先填写用户名', true); return; }
   if(!email){ show('请先填写邮箱', true); return; }
+  const codePayload = {username:name, email:email};
+  if(!await FMLTurnstile.append(codePayload, '#registerTurnstile')){ show('请先完成人机验证', true); return; }
   if(btn) btn.disabled = true;
   try{
-    const r = await api('/api/register/request-code', {method:'POST', body:{username:name, email:email}});
+    const r = await api('/api/register/request-code', {method:'POST', body:codePayload});
     show(r.message || '验证码已发送');
     let n = 60;
     if(btn){
@@ -5217,6 +5228,31 @@ function adminSmtpCardHtml(smtp){
   </section>`;
 }
 
+function adminTurnstileCardHtml(ts){
+  ts = ts || {};
+  const stateBadge = ts.enabled ? '<span class="status-badge ok"><i></i>已开启</span>'
+    : (ts.configured ? '<span class="status-badge warn"><i></i>未开启</span>' : '<span class="status-badge bad"><i></i>未配置</span>');
+  return `<section class="card admin-turnstile-card">
+    <div class="settings-card-head"><span class="settings-card-icon icon-purple">${stIcon('shield')}</span><div><h2>人机验证</h2><p>登录、注册、发送验证码前要求完成 Cloudflare Turnstile 验证。</p></div>${stateBadge}</div>
+    <form id="turnstileForm" class="settings-form form-grid">
+      <div class="span-2"><label>Site Key</label><input name="site_key" value="${esc(ts.site_key || '')}" placeholder="0x4AAAAAAA...（公开 key）"></div>
+      <div class="span-2"><label>Secret Key</label><input name="secret" type="password" autocomplete="off" placeholder="${ts.secret_set ? '已设置（' + esc(ts.secret_preview || '') + '），留空不修改' : 'Cloudflare Turnstile Secret Key'}"></div>
+      <div class="span-2"><label class="checkbox-line"><input type="checkbox" name="enabled" value="1"${ts.disabled ? '' : ' checked'}> 启用验证（两把 key 都填好并勾选后才生效）</label></div>
+      <p class="muted small span-2">Cloudflare 控制台 → Turnstile → 添加站点，域名填你的面板域名，模式选 Managed；建好后把 Site Key 和 Secret Key 贴到上面。</p>
+      <div class="form-actions span-2"><button type="submit">保存设置</button><button type="button" class="secondary" onclick="clearTurnstile()">清除密钥</button></div>
+    </form>
+  </section>`;
+}
+
+async function clearTurnstile(){
+  if(!confirm('确定清除 Turnstile 密钥？清除后不再要求人机验证。')) return;
+  try{
+    const r = await api('/api/admin/turnstile', {method:'POST', body:{clear:1}});
+    await reloadAdminCurrentPage();
+    show(r.message || '已清除');
+  }catch(err){ show(err.message, true); }
+}
+
 function adminBackupCardHtml(r2, r2Status, r2Source){
   return `<section class="card admin-backup-card">
     <div class="settings-card-head"><span class="settings-card-icon icon-green">${stIcon('cloud')}</span><div><h2>备份与恢复</h2><p>管理系统数据备份与恢复，支持本地和云存储。</p></div></div>
@@ -5476,6 +5512,21 @@ function wireAdminSettingsForms(){
       }catch(err){ show(err.message, true); }
     };
   }
+  const turnstileForm = document.querySelector('#turnstileForm');
+  if(turnstileForm){
+    turnstileForm.onsubmit = async (e) => {
+      e.preventDefault();
+      try{
+        const fd = new FormData(e.target);
+        const body = Object.fromEntries(fd);
+        body.disabled = fd.get('enabled') ? '0' : '1';
+        delete body.enabled;
+        const r = await api('/api/admin/turnstile', {method:'POST', body});
+        await reloadAdminCurrentPage();
+        show(r.message || '人机验证设置已保存');
+      }catch(err){ show(err.message, true); }
+    };
+  }
   const paymentForm = document.querySelector('#paymentForm');
   if(paymentForm){
     paymentForm.onsubmit = async (e) => {
@@ -5581,6 +5632,7 @@ async function loadAdminSettings(){
     <div class="admin-settings-grid">
       ${adminPaymentCardHtml(data.payment)}
       ${adminSmtpCardHtml(smtp)}
+      ${adminTurnstileCardHtml(data.turnstile)}
       ${bncrAvailable ? adminBncrCardHtml(bncr) : adminNotifyCardHtml(notify)}
       ${adminBackupCardHtml(r2, r2Status, r2Source)}
       ${adminR2CardHtml(r2, r2Status, r2Source)}
