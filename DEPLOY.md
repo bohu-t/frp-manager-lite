@@ -15,7 +15,7 @@
 在服务器上执行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bohu-t/lite-install/main/install.sh | sudo bash
+curl -fsSL https://docs.224130.xyz/install.sh | sudo bash
 ```
 
 脚本自动安装 Docker、生成随机管理员密码、拉镜像、启动面板，全程无提问，结束后打印面板地址、账号和密码。
@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/bohu-t/lite-install/main/install.sh
 在服务器上执行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bohu-t/lite-install/main/deploy-image-production.sh | sudo bash
+curl -fsSL https://docs.224130.xyz/deploy-full.sh | sudo bash
 ```
 
 脚本会依次询问：

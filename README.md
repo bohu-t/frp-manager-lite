@@ -7,14 +7,14 @@
 在 Debian/Ubuntu 服务器上执行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bohu-t/lite-install/main/install.sh | sudo bash
+curl -fsSL https://docs.224130.xyz/install.sh | sudo bash
 ```
 
 脚本自动安装 Docker、生成随机管理员密码、拉取镜像并启动面板，全程无提问。结束后打印面板地址（端口 `18081`）、账号和密码；密码同时保存在 `/opt/frp-manager-lite/.env`。
 
 打开面板，在「激活授权」页填入卖方提供的鉴权密钥完成激活。换端口：`PORT=28080 curl -fsSL <上面的地址> | sudo bash`。
 
-需要面板域名、HTTPS 与 frps 同机部署时，用 [lite-install 仓库](https://github.com/bohu-t/lite-install) 里的完整部署脚本。
+需要面板域名、HTTPS 与 frps 同机部署时，用[完整部署脚本](https://docs.224130.xyz/deploy-full.sh)。
 
 完整步骤见 [部署与使用文档](DEPLOY.md)。
 
