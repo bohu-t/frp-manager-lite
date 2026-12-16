@@ -160,6 +160,24 @@ def clamp_int(value: Any, default: int = 0, min_value: int = 0, max_value: int =
     return max(min_value, min(max_value, n))
 
 
+def friendly_network_error(e: BaseException, what: str = "鉴权服务器", host: str = "") -> str:
+    """网络类异常 → 可行动中文提示；原始异常由调用方写服务日志。"""
+    reason = getattr(e, "reason", None)
+    err = reason if reason is not None else e
+    if isinstance(e, urllib.error.HTTPError) and e.code >= 500:
+        return f"{what}异常，请联系服务方"
+    if isinstance(err, (TimeoutError, socket.timeout)):
+        return f"连接{what}超时，请检查服务器出口网络与防火墙"
+    if isinstance(err, ConnectionRefusedError):
+        return f"{what}端口未开放，请联系服务方"
+    if isinstance(err, socket.gaierror):
+        host_part = f" {host}" if host else ""
+        return f"无法解析{what}域名{host_part}，请检查本机 DNS 或网络"
+    if isinstance(err, ssl.SSLError) or isinstance(e, ssl.SSLError):
+        return f"连接{what}时证书校验失败"
+    return f"连接{what}失败，详情已记录服务日志，请联系服务方"
+
+
 def traffic_gb_to_bytes(value: Any) -> int:
     try:
         gb = float(str(value or "0").strip())
@@ -365,8 +383,13 @@ def send_email(to_addr: str, subject: str, body: str) -> tuple[bool, str]:
         server.sendmail(sender, [to_addr], msg.as_string())
         server.quit()
         return True, "已发送"
+    except smtplib.SMTPAuthenticationError:
+        return False, "邮件发送失败：SMTP 账号认证被拒，请检查发件邮箱与授权码"
     except Exception as e:
-        return False, f"发送失败：{e.__class__.__name__}: {e}"
+        print(f"[{now()}] send_email error: {e!r}", flush=True)
+        if isinstance(e, smtplib.SMTPConnectError) or isinstance(getattr(e, "reason", e), (TimeoutError, ConnectionRefusedError, socket.gaierror)):
+            return False, "邮件发送失败：无法连接邮件服务器，请检查 SMTP 端口与防火墙"
+        return False, "邮件发送失败，详情已记录服务日志"
 
 
 # --- 通知（节点异常等）：渠道实现参考青龙面板（bark/telegram/钉钉/企业微信/Server酱 等）---
@@ -1300,10 +1323,12 @@ def refresh_license_check(force: bool = False) -> None:
         else:
             # 接口未上线(403/404)/服务异常(5xx) → 无法判定，不误判失效
             ok = None
-            msg = f"授权服务器异常（HTTP {e.code}）"
+            print(f"[{now()}] license verify http error: {e.code}", flush=True)
+            msg = "鉴权服务器异常，请联系服务方"
     except Exception as e:
+        print(f"[{now()}] license verify error: {e!r}", flush=True)
         ok = None
-        msg = f"无法连接授权服务器：{e.__class__.__name__}"
+        msg = friendly_network_error(e, host=urllib.parse.urlparse(SOFTWARE_LICENSE_SERVER_URL).hostname or "")
     with db() as conn:
         setting_set(conn, "license_last_check_at", str(int(time.time())))
         if ok is True:
@@ -1931,7 +1956,14 @@ def check_node_auth_port(node: dict[str, Any]) -> dict[str, Any]:
             latency_ms = int((time.monotonic() - start) * 1000)
             return {"auth_status": "online", "auth_port_ok": True, "auth_checked_at": checked_at, "auth_latency_ms": latency_ms, "auth_message": f"认证端口正常（{latency_ms}ms）"}
     except Exception as e:
-        return {"auth_status": "offline", "auth_port_ok": False, "auth_checked_at": checked_at, "auth_message": f"认证端口不可达：{e.__class__.__name__}"}
+        print(f"[{now()}] node auth check error: {e!r}", flush=True)
+        if isinstance(e, (TimeoutError, socket.timeout)):
+            msg = "认证端口连接超时"
+        elif isinstance(e, ConnectionRefusedError):
+            msg = "认证端口连接被拒绝"
+        else:
+            msg = "认证端口不可达，详情已记录服务日志"
+        return {"auth_status": "offline", "auth_port_ok": False, "auth_checked_at": checked_at, "auth_message": msg}
 
 
 def attach_node_auth_port_status(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -3530,9 +3562,10 @@ def call_license_server(license_key: str, machine_id: str, override_url: str = "
         try:
             data = json.loads(e.read().decode("utf-8"))
         except Exception:
-            data = {"error": f"授权服务器 HTTP {e.code}"}
+            data = {"error": "鉴权服务器异常，请联系服务方" if e.code >= 500 else f"鉴权服务器 HTTP {e.code}"}
     except Exception as e:
-        return False, f"连接授权服务器失败：{e}", None
+        print(f"[{now()}] license activate error: {e!r}", flush=True)
+        return False, friendly_network_error(e, host=urllib.parse.urlparse(SOFTWARE_LICENSE_SERVER_URL).hostname or ""), None
     if not data.get("ok"):
         return False, str(data.get("error") or data.get("message") or "授权失败"), None
     payload = data.get("license") or data
@@ -6385,7 +6418,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._do_POST()
         except Exception as e:
-            self.send_json({"ok": False, "error": f"服务器错误：{e}"}, 500)
+            print(f"[{now()}] api 500 error: {e!r}", flush=True)
+            self.send_json({"ok": False, "error": "服务器内部错误，请稍后重试（详情已记录服务日志）"}, 500)
 
     def _do_POST(self) -> None:
         path = urlparse(self.path).path
@@ -6526,7 +6560,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             self.send_json({"ok": False, "error": str(e)}, 400)
         except Exception as e:
-            self.send_json({"ok": False, "error": f"注册失败：{e}"}, 500)
+            print(f"[{now()}] register error: {e!r}", flush=True)
+            self.send_json({"ok": False, "error": "注册失败，详情已记录服务日志"}, 500)
 
     def api_license_activate_public(self) -> None:
         try:
@@ -6544,7 +6579,8 @@ class Handler(BaseHTTPRequestHandler):
                 sw_license = current_software_license(conn)
             self.send_json({"ok": ok, "message": msg if ok else None, "error": None if ok else msg, "license": sw_license}, 200 if ok else 400)
         except Exception as e:
-            self.send_json({"ok": False, "error": f"激活处理失败：{e}"}, 500)
+            print(f"[{now()}] license activate route error: {e!r}", flush=True)
+            self.send_json({"ok": False, "error": "激活处理失败，详情已记录服务日志"}, 500)
 
     def download_full_backup(self) -> None:
         admin = self.require_admin()
@@ -7940,7 +7976,12 @@ class Handler(BaseHTTPRequestHandler):
                 ok, msg = _NOTIFY_SENDERS[cfg["type"]](cfg["params"], "【Frp 管理台】测试通知",
                                                        f"这是一条测试通知，说明你的通知渠道已配置成功。\n时间：{_beijing_now_text()}")
             except Exception as e:
-                ok, msg = False, str(e)
+                print(f"[{now()}] notify test error: {e!r}", flush=True)
+                ok = False
+                if isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError)):
+                    msg = friendly_network_error(e, what="通知渠道")
+                else:
+                    msg = "通知发送失败，详情已记录服务日志"
             self.send_json({"ok": ok, "message": "测试通知已发送" if ok else None, "error": None if ok else (msg or "发送失败")},
                            200 if ok else 400)
             return
@@ -8338,7 +8379,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 ok, msg = activate_software_license(str(data.get("license_key", "")), str(data.get("server_url", "")))
             except Exception as e:
-                self.send_json({"ok": False, "error": f"激活处理失败：{e}"}, 500)
+                print(f"[{now()}] license activate public error: {e!r}", flush=True)
+                self.send_json({"ok": False, "error": "激活处理失败，详情已记录服务日志"}, 500)
                 return
             with db() as conn:
                 sw_license = current_software_license(conn)
@@ -9560,7 +9602,8 @@ class Handler(BaseHTTPRequestHandler):
 
             self.send_json({"reject": reject, "reject_reason": reason, "unchange": not reject})
         except Exception as e:
-            self.send_json({"reject": True, "reject_reason": f"plugin error: {e}"})
+            print(f"[{now()}] plugin verify error: {e!r}", flush=True)
+            self.send_json({"reject": True, "reject_reason": "插件校验异常（详情见面板服务日志）"})
 
 
 class _PanelHTTPServer(ThreadingHTTPServer):

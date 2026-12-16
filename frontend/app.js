@@ -181,7 +181,14 @@ async function api(path, opts={}){
     const data = await res.json().catch(()=>({ok:false,error:'响应不是 JSON'}));
     return {res, data};
   };
-  let out = await doFetch();
+  let out;
+  try{
+    out = await doFetch();
+  }catch(err){
+    const e = new Error('网络连接失败，请检查网络或稍后重试');
+    e.data = {network:true};
+    throw e;
+  }
   if(method !== 'GET' && method !== 'HEAD' && out.res.status === 403 && String(out.data.error || '').includes('CSRF')){
     csrfToken = null;
     token = await ensureCsrf(true);
