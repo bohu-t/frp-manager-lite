@@ -5,11 +5,29 @@
 ## 一、部署前准备
 
 - 一台 Debian/Ubuntu 服务器，root 权限
-- 一个已解析到服务器的域名（面板用）
-- 放行端口：80/443、frps 入口端口（默认 7000）、用户端口池（默认 20000-20199）TCP/UDP
-- 如果面板和第一个 frps 部署在同一台机器，上述端口在同一台服务器放行即可
+- 一键安装（方式一）只需放行面板端口，默认 `18081`
+- 完整部署（方式二）还需要：已解析到服务器的域名、80/443、frps 入口端口（默认 7000）、用户端口池（默认 20000-20199）TCP/UDP；面板和第一个 frps 同机时在同一台服务器放行即可
 
 ## 二、部署面板
+
+### 方式一：一键安装（推荐）
+
+在服务器上执行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bohu-t/lite-install/main/install.sh | sudo bash
+```
+
+脚本自动安装 Docker、生成随机管理员密码、拉镜像、启动面板，全程无提问，结束后打印面板地址、账号和密码。
+
+- 面板端口 `18081`；换端口：`PORT=28080 curl -fsSL <上面的地址> | sudo bash`
+- 密码同时保存在 `/opt/frp-manager-lite/.env`；重复执行脚本不会改密码
+- 打开面板后在「激活授权」页填入卖方提供的鉴权密钥；授权绑定当前机器，保留数据卷重装无需重复激活
+- 打不开页面：检查云服务器安全组 / 防火墙是否放行面板端口
+
+本方式只部署面板；frps 节点见「三、添加 frps 节点」。
+
+### 方式二：完整部署（域名 + HTTPS + frps 同机）
 
 在服务器上执行：
 
@@ -43,6 +61,8 @@ curl -fsSL https://raw.githubusercontent.com/bohu-t/lite-install/main/deploy-ima
 cd /opt/frp-manager-lite
 docker compose up -d
 ```
+
+一键安装（方式一）的端口写在 `/opt/frp-manager-lite/compose.yaml` 的 `ports` 段；下面的 `FML_PUBLISH_BIND` / `FML_PUBLISH_PORT` 只对完整部署（方式二）生效。
 
 常用配置：
 
