@@ -178,6 +178,20 @@ def friendly_network_error(e: BaseException, what: str = "鉴权服务器", host
     return f"连接{what}失败，详情已记录服务日志，请联系服务方"
 
 
+def resolve_tunnel_node_id(conn: sqlite3.Connection, user: sqlite3.Row, node_id: int, plan_id: int) -> int:
+    """创建隧道未带节点时按套餐推导：所选进行中套餐 → 最近进行中套餐 → 账号节点。"""
+    if node_id:
+        return node_id
+    if plan_id:
+        row = conn.execute("SELECT node_id FROM user_plans WHERE id=? AND user_id=?", (plan_id, user["id"])).fetchone()
+        if row and int(row["node_id"] or 0):
+            return int(row["node_id"])
+    row = conn.execute("SELECT node_id FROM user_plans WHERE user_id=? AND status='active' ORDER BY id DESC LIMIT 1", (user["id"],)).fetchone()
+    if row and int(row["node_id"] or 0):
+        return int(row["node_id"])
+    return int(row_val(user, "node_id", 0) or 0)
+
+
 def traffic_gb_to_bytes(value: Any) -> int:
     try:
         gb = float(str(value or "0").strip())
@@ -8565,8 +8579,8 @@ class Handler(BaseHTTPRequestHandler):
             remote_port = int(data.get("remote_port", 0) or 0)
             custom_domains = ",".join([d.strip().lower() for d in str(data.get("custom_domains", "")).replace("\n", ",").split(",") if d.strip()])[:500]
             secret_key = str(data.get("secret_key", "")).strip()[:120]
-            node_id = int(data.get("node_id", 0) or 0) or int(node_id or 0)
-            plan_id = int(data.get("plan_id", 0) or 0)
+            node_id = clamp_int(data.get("node_id"), 0, 0, 10**9)
+            plan_id = clamp_int(data.get("plan_id"), 0, 0, 10**9)
             if not name or len(name) > 40 or not name.replace("_", "").replace("-", "").isalnum():
                 raise ValueError("隧道名称只能包含字母、数字、下划线、短横线，长度 1-40")
             if proxy_type not in ALLOWED_PROXY_TYPES:
@@ -8586,6 +8600,9 @@ class Handler(BaseHTTPRequestHandler):
             if int(row_val(user, "banned_until", 0) or 0) > now():
                 raise ValueError("账号因异常占用带宽被封禁，暂时无法创建隧道")
             with db() as conn:
+                node_id = resolve_tunnel_node_id(conn, user, node_id, plan_id)
+                if not node_id:
+                    raise ValueError("请先选择实例所在节点")
                 node_row = conn.execute("SELECT id, active FROM nodes WHERE id=?", (node_id,)).fetchone()
                 if not node_row or not int(node_row["active"] or 0):
                     raise ValueError("实例所在节点不存在或已停用")
