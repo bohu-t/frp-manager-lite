@@ -1449,6 +1449,7 @@ html[data-theme="dark"] .app-shell.is-settings .backup-unit{background:#0f172a}
 html[data-theme="dark"] .app-shell.is-settings .backup-summary{background:#172554;border-color:#1e3a8a}
 html[data-theme="dark"] .app-shell.is-settings .sidebar-service-status{background:#0b1220}
 html[data-theme="dark"] .app-shell.is-settings .switch-track{background:#334155}
+html[data-theme="dark"] .app-shell.is-settings .switch input:checked + .switch-track{background:var(--primary)}
 
 /* 设置页：主题切换按钮 */
 .app-shell.is-settings .settings-toolbar{display:flex;justify-content:flex-end;margin:0 0 14px}
@@ -2664,6 +2665,8 @@ input[type="password"]::-webkit-credentials-auto-fill-button{display:none!import
 /* 人机验证容器 */
 .turnstile-box{margin:4px 0 12px}
 
-/* 设置页复选框行 */
-.checkbox-line{display:flex;align-items:center;gap:8px;font-weight:500}
-.checkbox-line input[type=checkbox]{width:auto;margin:0}
+/* 人机验证启用开关 */
+.turnstile-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:#F8FBFF}
+.turnstile-toggle-row>b{font-size:13.5px;font-weight:600;color:var(--ink)}
+.turnstile-toggle-row .switch input:disabled + .switch-track{opacity:.45}
+html[data-theme="dark"] .turnstile-toggle-row{background:#0f172a;border-color:#334155}

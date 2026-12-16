@@ -885,7 +885,7 @@ function settingsTopbarHtml(title){
   const username = currentUser?.username || '管理员';
   const initial = esc(String(username).slice(0, 1).toUpperCase());
   return `<div class="workspace-topbar settings-topbar">
-    <div class="settings-head"><span class="settings-head-icon">${stIcon('gear')}</span><div class="settings-head-copy"><h1>${esc(title || '管理员设置')}</h1><p>配置系统通知、邮件、备份、运维和存储等相关设置</p></div></div>
+    <div class="settings-head"><span class="settings-head-icon">${stIcon('gear')}</span><div class="settings-head-copy"><h1>${esc(title || '管理员设置')}</h1></div></div>
     <div class="topbar-actions settings-head-actions"><span class="settings-admin"><span class="settings-admin-avatar">${avatarSvg(username, currentUser?.role, 30)}</span><span class="settings-admin-name">${esc(username)}</span></span><button type="button" class="secondary settings-logout" data-nav="logout">退出登录</button></div>
   </div>`;
 }
@@ -1736,7 +1736,7 @@ function userNotifyCardHtml(){
   const chips = channels.map(c => `<button type="button" class="notify-chip${c.type === cur ? ' active' : ''}" data-channel="${esc(c.type)}" data-name="${esc(c.name)}" onclick="openUserNotifyConfig('${esc(c.type)}')"><span class="chip-ico">${userNotifyChannelSvg(c.type)}</span>${esc(c.name)}</button>`).join('');
   const groups = channels.map(c => `<div class="notify-channel-fields" data-channel="${esc(c.type)}" style="display:${c.type === cur ? 'grid' : 'none'}">${(c.fields || []).map(f => adminNotifyFieldHtml(f, params)).join('')}</div>`).join('');
   return `<section class="card admin-notify-card user-notify" style="grid-column:1/-1">
-    <div class="settings-card-head"><span class="settings-card-icon icon-blue">${stIcon('bell')}</span><div><h2>通知设置</h2><p>选择你希望接收的通知渠道和事件；站内通知始终保留。</p></div><span class="status-badge ${enabled && ready ? 'ok' : 'bad'}"><i></i>${enabled && ready ? '已启用' : (enabled ? '待完善' : '未启用')}</span></div>
+    <div class="settings-card-head"><span class="settings-card-icon icon-blue">${stIcon('bell')}</span><div><h2>通知设置</h2></div><span class="status-badge ${enabled && ready ? 'ok' : 'bad'}"><i></i>${enabled && ready ? '已启用' : (enabled ? '待完善' : '未启用')}</span></div>
     <form id="userNotifyForm" class="settings-form">
       <div class="notify-row notify-row-duo">
         <div class="notify-cell"><div class="notify-row-label"><label>通知开关</label></div><div class="notify-row-control"><label class="switch"><input type="checkbox" name="enabled" value="1"${cfg.enabled ? ' checked' : ''} onchange="syncUserNotifySwitch(this)"><span class="switch-track"><span class="switch-thumb"></span></span></label><span class="switch-state" id="userNotifySwitchState">${cfg.enabled ? '已开启' : '已关闭'}</span></div></div>
@@ -1754,7 +1754,7 @@ function userNotifyCardHtml(){
         </section>
       </div>
     </form>
-    <p class="settings-hint">渠道凭证只保存在你的账号下；同一事件每天最多提醒一次，避免打扰。</p>
+    <p class="settings-hint">站内通知始终保留；渠道凭证只保存在你的账号下；同一事件每天最多提醒一次。</p>
   </section>`;
 }
 
@@ -5169,7 +5169,7 @@ function adminPaymentCardHtml(pay){
   const status = pay.ready ? '<span class="status-badge ok"><i></i>已就绪</span>' : '<span class="status-badge bad"><i></i>未就绪</span>';
   const badge = (ok) => ok ? '<span class="status-badge ok"><i></i>已配置</span>' : '<span class="status-badge bad"><i></i>未配置</span>';
   return `<section class="card admin-payment-card">
-    <div class="settings-card-head"><span class="settings-card-icon icon-green">${stIcon('license')}</span><div><h2>支付设置</h2><p>配置在线支付渠道，用户购买套餐时使用。</p></div>${status}</div>
+    <div class="settings-card-head"><span class="settings-card-icon icon-green">${stIcon('license')}</span><div><h2>支付设置</h2></div>${status}</div>
     <form id="paymentForm" class="settings-form form-grid">
       <div class="span-2"><label>支付渠道（可多选，用户下单时自行选择）</label><div class="pay-channels">
         <label class="check"><input type="checkbox" name="providers" value="alipay"${enabledChannels.includes('alipay') ? ' checked' : ''}> 支付宝</label>
@@ -5222,7 +5222,7 @@ function closePayConfig(kind){
 
 function adminSmtpCardHtml(smtp){
   return `<section class="card admin-smtp-card">
-    <div class="settings-card-head"><span class="settings-card-icon icon-blue">${stIcon('mail')}</span><div><h2>邮件设置</h2><p>配置 SMTP 服务器信息，用于发送通知和邮件。</p></div><span class="status-badge ${smtp.configured ? 'ok' : 'bad'}"><i></i>${smtp.configured ? '已配置' : '未配置'}</span></div>
+    <div class="settings-card-head"><span class="settings-card-icon icon-blue">${stIcon('mail')}</span><div><h2>邮件设置</h2></div><span class="status-badge ${smtp.configured ? 'ok' : 'bad'}"><i></i>${smtp.configured ? '已配置' : '未配置'}</span></div>
     <form id="smtpForm" class="settings-form form-grid">
       <div><label>SMTP 服务器</label><input name="host" value="${esc(smtp.host || '')}" placeholder="smtp.gmail.com"></div>
       <div><label>端口</label><input name="port" type="number" value="${esc(smtp.port || 587)}" min="1" max="65535"></div>
@@ -5240,12 +5240,14 @@ function adminTurnstileCardHtml(ts){
   const stateBadge = ts.enabled ? '<span class="status-badge ok"><i></i>已开启</span>'
     : (ts.configured ? '<span class="status-badge warn"><i></i>未开启</span>' : '<span class="status-badge bad"><i></i>未配置</span>');
   return `<section class="card admin-turnstile-card">
-    <div class="settings-card-head"><span class="settings-card-icon icon-purple">${stIcon('shield')}</span><div><h2>人机验证</h2><p>登录、注册、发送验证码前要求完成 Cloudflare Turnstile 验证。</p></div>${stateBadge}</div>
+    <div class="settings-card-head"><span class="settings-card-icon icon-purple">${stIcon('shield')}</span><div><h2>人机验证</h2></div>${stateBadge}</div>
     <form id="turnstileForm" class="settings-form form-grid">
-      <div class="span-2"><label>Site Key</label><input name="site_key" value="${esc(ts.site_key || '')}" placeholder="0x4AAAAAAA...（公开 key）"></div>
-      <div class="span-2"><label>Secret Key</label><input name="secret" type="password" autocomplete="off" placeholder="${ts.secret_set ? '已设置（' + esc(ts.secret_preview || '') + '），留空不修改' : 'Cloudflare Turnstile Secret Key'}"></div>
-      <div class="span-2"><label class="checkbox-line"><input type="checkbox" name="enabled" value="1"${ts.disabled ? '' : ' checked'}> 启用验证（两把 key 都填好并勾选后才生效）</label></div>
-      <p class="muted small span-2">Cloudflare 控制台 → Turnstile → 添加站点，域名填你的面板域名，模式选 Managed；建好后把 Site Key 和 Secret Key 贴到上面。</p>
+      <div class="span-2"><label>Site Key</label><input name="site_key" value="${esc(ts.site_key || '')}" placeholder="0x4AAAAAAA..."></div>
+      <div class="span-2"><label>Secret Key</label><input name="secret" type="password" autocomplete="off" placeholder="${ts.secret_set ? '已设置（' + esc(ts.secret_preview || '') + '），留空不修改' : 'Secret Key'}"></div>
+      <div class="span-2 turnstile-toggle-row" data-secret-set="${ts.secret_set ? '1' : '0'}">
+        <b>启用验证</b>
+        <label class="switch"><input type="checkbox" id="turnstileEnabled" name="enabled" value="1"${ts.disabled ? '' : ' checked'}><span class="switch-track"><span class="switch-thumb"></span></span></label>
+      </div>
       <div class="form-actions span-2"><button type="submit">保存设置</button><button type="button" class="secondary" onclick="clearTurnstile()">清除密钥</button></div>
     </form>
   </section>`;
@@ -5262,7 +5264,7 @@ async function clearTurnstile(){
 
 function adminBackupCardHtml(r2, r2Status, r2Source){
   return `<section class="card admin-backup-card">
-    <div class="settings-card-head"><span class="settings-card-icon icon-green">${stIcon('cloud')}</span><div><h2>备份与恢复</h2><p>管理系统数据备份与恢复，支持本地和云存储。</p></div></div>
+    <div class="settings-card-head"><span class="settings-card-icon icon-green">${stIcon('cloud')}</span><div><h2>备份与恢复</h2></div></div>
     <div class="backup-units">
       <div class="backup-unit">
         <span class="backup-unit-icon icon-blue">${stIcon('download')}</span>
@@ -5338,7 +5340,7 @@ function adminNotifyCardHtml(notify){
     return `<div class="notify-channel-fields" data-channel="${esc(c.type)}" style="display:${c.type === cur ? 'grid' : 'none'}">${inner}</div>`;
   }).join('');
   return `<section class="card admin-notify-card">
-    <div class="settings-card-head"><span class="settings-card-icon icon-blue">${stIcon('bell')}</span><div><h2>通知设置</h2><p>配置系统通知规则和渠道，及时获取异常信息。</p></div><span class="status-badge ${ready ? 'ok' : 'bad'}"><i></i>${ready ? '已配置' : '未配置'}</span></div>
+    <div class="settings-card-head"><span class="settings-card-icon icon-blue">${stIcon('bell')}</span><div><h2>通知设置</h2></div><span class="status-badge ${ready ? 'ok' : 'bad'}"><i></i>${ready ? '已配置' : '未配置'}</span></div>
     <form id="notifyForm" class="settings-form">
       <div class="notify-row notify-row-duo">
         <div class="notify-cell"><div class="notify-row-label"><label>通知开关</label></div><div class="notify-row-control"><label class="switch"><input type="checkbox" name="enabled" value="1"${n.enabled ? ' checked' : ''} onchange="syncNotifySwitch(this)"><span class="switch-track"><span class="switch-thumb"></span></span></label><span class="switch-state" id="notifySwitchState">${n.enabled ? '已开启' : '已关闭'}</span></div></div>
@@ -5367,7 +5369,7 @@ function adminNotifyCardHtml(notify){
 
 function adminR2CardHtml(r2, r2Status, r2Source){
   return `<section class="card admin-r2-card">
-    <div class="settings-card-head"><span class="settings-card-icon icon-orange">${stIcon('bucket')}</span><div><h2>Cloudflare R2 备份配置</h2><p>配置 R2 存储桶信息，用于备份数据。</p></div><span class="status-badge ${r2.configured ? 'ok' : 'bad'}"><i></i>${r2.configured ? '已配置' : '未配置'}</span></div>
+    <div class="settings-card-head"><span class="settings-card-icon icon-orange">${stIcon('bucket')}</span><div><h2>Cloudflare R2 备份配置</h2></div><span class="status-badge ${r2.configured ? 'ok' : 'bad'}"><i></i>${r2.configured ? '已配置' : '未配置'}</span></div>
     <form id="r2ConfigForm" class="settings-form r2-form-grid">
       <div class="r2-field"><label>Account ID</label><input name="account_id" value="${esc(r2.account_id || '')}" placeholder="Cloudflare Account ID"></div>
       <div class="r2-field"><label>Access Key ID</label><input name="access_key_id" value="${esc(r2.access_key_id || '')}" placeholder="R2 API Token Access Key ID"></div>
@@ -5376,14 +5378,14 @@ function adminR2CardHtml(r2, r2Status, r2Source){
       <div class="r2-field r2-field-half"><label>备份目录 Prefix</label><input name="prefix" value="${esc(r2.prefix || 'frp-manager-lite/backups')}" placeholder="frp-manager-lite/backups"></div>
       <div class="form-actions r2-actions"><button type="submit">保存配置</button></div>
     </form>
-    <p class="settings-hint">配置保存在本面板数据库中；Secret 不会明文回显。已有环境变量配置仍可作为兼容兜底。</p>
+    <p class="settings-hint">Secret 不会明文回显；配置保存在本面板数据库。</p>
   </section>`;
 }
 
 function adminBncrCardHtml(b){
   b = b || {};
   return `<section class="card admin-bncr-card">
-    <div class="settings-card-head"><span class="settings-card-icon icon-green">${stIcon('bell')}</span><div><h2>Bncr 企微群通知</h2><p>经本机 Bncr 推送到企业微信群，节点离线 / 新工单 / 工单超时会 @对应供货商</p></div><span class="status-badge ${b.enabled && b.group_id ? 'ok' : 'bad'}"><i></i>${b.enabled && b.group_id ? '已配置' : '未配置'}</span></div>
+    <div class="settings-card-head"><span class="settings-card-icon icon-green">${stIcon('bell')}</span><div><h2>Bncr 企微群通知</h2></div><span class="status-badge ${b.enabled && b.group_id ? 'ok' : 'bad'}"><i></i>${b.enabled && b.group_id ? '已配置' : '未配置'}</span></div>
     <form id="bncrConfigForm" class="settings-form r2-form-grid">
       <div class="r2-field"><label>启用</label><div class="notify-row-control"><label class="switch"><input type="checkbox" name="enabled" value="1"${b.enabled ? ' checked' : ''} onchange="const st=document.getElementById('bncrSwitchState');if(st)st.textContent=this.checked?'已开启':'已关闭'"><span class="switch-track"><span class="switch-thumb"></span></span></label><span class="switch-state" id="bncrSwitchState">${b.enabled ? '已开启' : '已关闭'}</span></div></div>
       <div class="r2-field"><label>Bncr 插件地址</label><input name="url" value="${esc(b.url || '')}" placeholder="http://127.0.0.1:9099"></div>
@@ -5392,7 +5394,7 @@ function adminBncrCardHtml(b){
       <div class="r2-field r2-field-half"><label>群 chatid</label><input name="group_id" value="${esc(b.group_id || '')}" placeholder="群里发送「企业微信ID」查询"></div>
       <div class="form-actions r2-actions"><button type="submit">保存配置</button><button type="button" class="secondary" onclick="sendBncrTest()">发送测试</button></div>
     </form>
-    <p class="settings-hint">地址填 Bncr 容器可访问的本机回环或宿主 IP；群 chatid 在群里发「企业微信ID」即可拿到。</p>
+    <p class="settings-hint">节点离线 / 新工单 / 工单超时会 @对应供货商；地址填 Bncr 容器可访问的本机回环或宿主 IP，群 chatid 在群里发「企业微信ID」即可拿到。</p>
   </section>`;
 }
 
@@ -5446,7 +5448,7 @@ function adminSystemInfoCardHtml(data){
     ['隧道总数', `${Number(data.tunnel_count || 0)} 条`]
   ];
   return `<section class="card admin-sysinfo-card">
-    <div class="settings-card-head"><span class="settings-card-icon icon-blue">${stIcon('monitor')}</span><div><h2>系统信息</h2><p>当前面板运行概况</p></div></div>
+    <div class="settings-card-head"><span class="settings-card-icon icon-blue">${stIcon('monitor')}</span><div><h2>系统信息</h2></div></div>
     <div class="sysinfo-list">${rows.map(([k, v]) => `<div class="sysinfo-row"><span>${k}</span><b>${v}</b></div>`).join('')}</div>
   </section>`;
 }
@@ -5533,6 +5535,18 @@ function wireAdminSettingsForms(){
         show(r.message || '人机验证设置已保存');
       }catch(err){ show(err.message, true); }
     };
+    const tsRow = turnstileForm.querySelector('.turnstile-toggle-row');
+    const tsSwitch = turnstileForm.querySelector('#turnstileEnabled');
+    if(tsRow && tsSwitch){
+      const syncTsSwitch = () => {
+        const val = (n) => { const el = turnstileForm.querySelector('[name="' + n + '"]'); return el ? el.value.trim() : ''; };
+        const ready = !!val('site_key') && (!!val('secret') || tsRow.dataset.secretSet === '1');
+        tsSwitch.disabled = !ready;
+        tsRow.title = ready ? '' : '先填好 Site Key 和 Secret Key 才能启用';
+      };
+      turnstileForm.querySelectorAll('[name="site_key"], [name="secret"]').forEach(i => i.addEventListener('input', syncTsSwitch));
+      try{ syncTsSwitch(); }catch(e){}
+    }
   }
   const paymentForm = document.querySelector('#paymentForm');
   if(paymentForm){
