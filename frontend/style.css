@@ -2676,3 +2676,14 @@ html[data-theme="dark"] .turnstile-toggle-row{background:#0f172a;border-color:#3
 .proto-check{display:inline-flex;align-items:center;gap:5px;margin:0;font-size:13px;cursor:pointer;user-select:none}
 .proto-check input{margin:0}
 .proto-list{font-size:12.5px;color:var(--muted,#5b6577)}
+
+/* 使用文档页 */
+.docs-card .docs-body{color:var(--ink,#334155);font-size:14px;line-height:1.7}
+.docs-steps{margin:0;padding-left:20px;display:grid;gap:8px}
+.docs-table td{font-size:13px}
+.docs-note{margin:10px 0 0;font-size:12.5px;color:var(--muted,#5b6577)}
+.docs-code{font-family:var(--font-mono,monospace);font-size:12.5px;background:rgba(148,163,184,.15);padding:2px 6px;border-radius:4px}
+.docs-faq{display:grid;gap:12px}
+.docs-faq-item b{display:block;font-size:13.5px;margin-bottom:4px}
+.docs-faq-item p{margin:0;font-size:13px;color:var(--muted,#5b6577)}
+html[data-theme="dark"] .docs-card .docs-body{color:#e2e8f0}

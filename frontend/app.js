@@ -842,11 +842,15 @@ function appSidebarHtml(kind='dashboard'){
     ['dashboard-tickets','log','故障工单'],
     ['dashboard-payouts','key','提现工单']
   ];
+  const supportItems = [
+    ['dashboard-docs','file','使用文档'],
+    ...ticketItems
+  ];
   const linkHtml = ([action, icon, label, section], sub, dotId) => {
     const active = kind === action || (section && kind === section) ? ' active' : '';
     return `<button class="side-link${sub ? ' side-sublink' : ''}${active}" data-nav="${action}"${section ? ` data-section="${section}"` : ''}>${sideIcon(icon)}<span class="side-link-label">${label}</span>${dotId ? `<span class="side-dot hidden" id="${dotId}"></span>` : ''}<span class="side-link-arrow">›</span></button>`;
   };
-  const ticketActive = ticketItems.some(([a]) => kind === a);
+  const ticketActive = supportItems.some(([a]) => kind === a) || kind === 'dashboard-docs';
   const stored = localStorage.getItem('sideTicketsOpen');
   const open = ticketActive || stored === '1';
   const groupBlock = (label, items, key, icon, dotId, dotIds) => {
@@ -861,7 +865,7 @@ function appSidebarHtml(kind='dashboard'){
     </div>`;
   };
   const financeBlock = groupBlock('订单收支', financeItems, 'sideFinanceOpen', 'chart');
-  const ticketsBlock = groupBlock('技术支持', ticketItems, 'sideTicketsOpen', 'log', 'ticketDot', ['ticketDotTickets', 'ticketDotPayouts', 'ticketDotHosts']);
+  const ticketsBlock = groupBlock('技术支持', supportItems, 'sideTicketsOpen', 'log', 'ticketDot', [null, 'ticketDotTickets', 'ticketDotPayouts', 'ticketDotHosts']);
   const brandName = 'Frp 管理台';
   const brandSub = '内网穿透管理平台';
   return `<aside class="app-sidebar">
@@ -1210,6 +1214,7 @@ app.addEventListener('click', async (e) => {
     if(action === 'dashboard-plans') return loadPlans();
     if(action === 'dashboard-points') return loadPoints();
     if(action === 'dashboard-tickets') return loadTickets();
+    if(action === 'dashboard-docs') return loadUsageDocs();
     if(action === 'dashboard-payouts') return loadPayoutTickets();
     if(action === 'admin-tickets') return loadAdminTickets();
     if(action === 'admin-payouts') return loadAdminPayouts();
@@ -1890,6 +1895,57 @@ async function loadHosts(){
 function switchHostsTab(tab){
   hostsTab = tab;
   loadHosts();
+}
+
+function docSection(title, kicker, body){
+  return `<section class="card docs-card">
+    <div class="section-title"><div><div class="section-kicker">${kicker}</div><h2>${title}</h2></div></div>
+    <div class="docs-body">${body}</div>
+  </section>`;
+}
+function docTable(rows){
+  return `<div class="table-wrap"><table class="docs-table"><thead><tr><th>协议</th><th>适用场景</th><th>需要公网端口</th><th>配置要点</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+async function loadUsageDocs(){
+  hideFlash(); clearAdminDashboardTimer(); setNav();
+  if(!currentUser){ return renderLogin(); }
+  app.innerHTML = appLayoutHtml(`
+    <div class="ov-page-head"><div><span class="section-kicker">DOCS</span><h1>使用文档</h1><p>从创建隧道到 frpc 部署，以及各协议的差异与常见问题。</p></div></div>
+    ${docSection('创建一条隧道', 'STEP 1', `
+      <ol class="docs-steps">
+        <li>进入「我的实例」选择要用的实例（每个实例对应一个节点与套餐）。</li>
+        <li>点「新建隧道」，填写：<b>名称</b>（字母数字下划线短横线，1-40 位）、<b>类型</b>（可选协议由所在节点决定）、<b>本地 IP</b> 与 <b>本地端口</b>（你服务在内网的地址）。</li>
+        <li>tcp/udp 隧道需要从已分配的公网端口里选一个；http/https/tcpmux 需要填写自定义域名；stcp/xtcp 的访问密钥留空会自动生成。</li>
+        <li>保存后到「配置下载」重新下载 <b>frpc.toml</b> 和部署脚本，在跑 frpc 的机器上覆盖旧配置并重启 frpc，隧道才会真正上线。</li>
+      </ol>
+      <p class="docs-note">修改隧道同样生效：改完配置重新下载 frpc.toml 并重启 frpc。</p>
+    `)}
+    ${docSection('协议怎么选', 'STEP 2', docTable([
+      ['TCP', '网站、远程桌面、SSH 等长连接', '是', '最通用；流量可计入套餐'],
+      ['UDP', '游戏、语音、DNS 等低延迟', '是', '与 TCP 同样占用一个公网端口'],
+      ['HTTP', '网页服务对外访问', '否', '需要自定义域名；节点需开通 vhost HTTP 端口'],
+      ['HTTPS', 'HTTPS 网页服务', '否', '需要自定义域名；节点需开通 vhost HTTPS 端口'],
+      ['STCP', '点对点私密访问（两边都跑 frpc）', '否', '访问方也要配置 stcp 并使用同一密钥'],
+      ['XTCP', '点对点直连（穿透失败时回退服务器中转）', '否', '同 stcp；直连成功时延迟更低'],
+      ['TCPMUX', '同端口多服务复用', '否', '需要自定义域名；节点需开通 vhost HTTP 端口'],
+    ]))}
+    ${docSection('部署 frpc', 'STEP 3', `
+      <ol class="docs-steps">
+        <li>在跑服务的机器（或内网任意一台机器）下载部署脚本并执行；脚本会安装 frpc 并注册系统服务。</li>
+        <li>或者手动方式：下载 frpc.toml，放到 frpc 旁，执行 <code class="docs-code">./frpc -c frpc.toml</code>。</li>
+        <li>修改隧道后重新下载配置覆盖旧的，再重启 frpc：<code class="docs-code">systemctl restart frpc</code>。</li>
+      </ol>
+    `)}
+    ${docSection('常见问题', 'FAQ', `
+      <div class="docs-faq">
+        <div class="docs-faq-item"><b>保存隧道时提示「该节点未开放 XX 协议」？</b><p>你所在节点未开放该协议。可在「我的实例」换到支持该协议的实例，或提交工单向机主申请。</p></div>
+        <div class="docs-faq-item"><b>http/https 隧道连不上？</b><p>先确认自定义域名已解析到节点地址；节点必须已配置 vhost 端口才能对外服务，该端口未就绪时隧道创建会被拒绝。</p></div>
+        <div class="docs-faq-item"><b>stcp 怎么访问？</b><p>访问方机器也要跑 frpc 并配置一条同密钥的 stcp 访问端，详见 frp 官方 stcp 文档；密钥在隧道详情里。</p></div>
+        <div class="docs-faq-item"><b>改了协议需要换端口吗？</b><p>tcp/udp 占用公网端口；域名类协议不占。切换后如提示端口冲突，换一个已分配给你的端口即可。</p></div>
+      </div>
+    `)}
+  `, 'dashboard-docs', '使用文档');
 }
 
 let ticketsTab = 'mine';
