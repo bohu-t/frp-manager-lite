@@ -6963,6 +6963,16 @@ class Handler(BaseHTTPRequestHandler):
         user = self.require_user()
         if not user:
             return
+        if path == "/api/panel/check-update":
+            latest = fetch_latest_panel_version()
+            if not latest:
+                self.send_json({"ok": False, "error": "检查更新失败，请检查服务器网络后重试"}, 503)
+                return
+            with db() as conn:
+                setting_set(conn, "panel_latest_version", latest)
+                setting_set(conn, "panel_update_checked_at", str(int(time.time())))
+            self.send_json({"ok": True, "version": APP_VERSION, "latest_version": latest}, headers={"Cache-Control": "no-store"})
+            return
         if path == "/api/dashboard":
             with db() as conn:
                 sw_license = current_software_license(conn)
