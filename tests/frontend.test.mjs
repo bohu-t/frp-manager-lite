@@ -23,13 +23,13 @@ function extractFn(name) {
   return src.slice(start, end + 1);
 }
 
-const ctx = {};
+const ctx = { NODE_PROTOCOLS: ["tcp", "udp", "http", "https", "stcp", "xtcp", "tcpmux"] };
 vm.createContext(ctx);
 vm.runInContext(
-  [extractFn("computeNodeProtocolOptions"), extractFn("mergeCurrentProtocol")].join("\n") + "\n",
+  [extractFn("computeNodeProtocolOptions"), extractFn("mergeCurrentProtocol"), extractFn("protoListText")].join("\n") + "\n",
   ctx,
 );
-const { computeNodeProtocolOptions, mergeCurrentProtocol } = ctx;
+const { computeNodeProtocolOptions, mergeCurrentProtocol, protoListText } = ctx;
 // vm 里的数组跨 realm，deepEqual 之前先拷贝成普通数组
 const scoped = (nodeId, map, fallback) => Array.from(computeNodeProtocolOptions(nodeId, map, fallback));
 const merged = (types, current) => Array.from(mergeCurrentProtocol(types, current));
@@ -66,4 +66,16 @@ test("shipped code actually wires the helpers", () => {
   assert.ok(src.includes("mergeCurrentProtocol(allowedProxyTypes"), "edit mode must keep current protocol");
   assert.ok(src.includes('input[name="proto"]:checked'), "node edit form must collect checked protocols");
   assert.ok(src.includes("node_protocols") && src.includes("nodeProtocolsMap"), "dashboard payload map must be consumed");
+  assert.ok(src.includes("protoListText(n.protocols, n.vhost_pending)"), "node list must render pending protocols");
+  assert.ok(src.includes("__editNodePending"), "node edit form must surface pending state");
+});
+
+test("protoListText marks pending protocols distinctly", () => {
+  assert.equal(protoListText(["tcp", "udp"], ["http", "https"]), "tcp/udp，http/https待就绪");
+  assert.equal(protoListText(["tcp"], ["http"]), "tcp，http待就绪");
+  assert.equal(protoListText(["tcp", "http"], ["http"]), "tcp/http");
+  assert.equal(protoListText(["tcp", "http"], ["https"]), "tcp/http，https待就绪");
+  assert.equal(protoListText(null, ["http"]), "tcp/udp，http待就绪");
+  assert.equal(protoListText(["tcp"], null), "tcp");
+  assert.equal(protoListText(undefined, undefined), "tcp/udp");
 });

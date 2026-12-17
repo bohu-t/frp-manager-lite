@@ -500,6 +500,21 @@ else
   warn "frps 可能未成功启动，检查日志：journalctl -u ${SERVICE_NAME} -n 30"
 fi
 
+# ── vhost 协议就绪回执 ────────────────────────────────
+# 注册先于 frps 安装：http/tcpmux/https 需面板探测到 vhost 端口实际监听才开放。
+# frps 起来后重发同一份注册（幂等），让面板完成就绪确认。
+if [[ -n "${VHOST_HTTP_PORT}" || -n "${VHOST_HTTPS_PORT}" ]] && ss -tlnp 2>/dev/null | grep -q ":${FRPS_BIND_PORT}"; then
+  log "回执面板确认 vhost 协议就绪…"
+  RECONFIRM="$(set +e; curl -sS --connect-timeout 10 -X POST "${PANEL_URL}/api/setup/register-node" \
+    -H "Content-Type: application/json" \
+    -d "${PAYLOAD}")"
+  if echo "${RECONFIRM}" | python3 -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get('ok') else 1)" 2>/dev/null; then
+    log "vhost 协议就绪已确认"
+  else
+    warn "vhost 协议就绪确认未成功（不影响 frps 运行），面板稍后会自动重试确认"
+  fi
+fi
+
 # ── 端口限速同步 ────────────────────────────────────────────
 
 install_rate_limit_sync() {

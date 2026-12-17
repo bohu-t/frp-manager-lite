@@ -4384,7 +4384,7 @@ async function loadAdmin(section=currentAdminSection){
     <tr>
       <td>${(nodesPage - 1) * ADMIN_PAGE_SIZE + i + 1}</td><td>${esc(n.region)}</td><td>${esc(n.name)}</td><td>${n.self_operated ? '<span class="owner-badge self">自营</span>' : `<span class="owner-badge hosted">托管${n.owner_name ? '·' + esc(n.owner_name) : ''}</span>`}</td><td>${esc(n.server_addr)}:${n.server_port}</td>
       <td>${esc(n.frps_version || '-')}</td>
-      <td class="proto-list" title="${esc((n.protocols || []).join(' '))}">${protoListText(n.protocols)}</td>
+      <td class="proto-list" title="${esc((n.protocols || []).join(' '))}${(n.vhost_pending || []).length ? ' 待就绪:' + esc((n.vhost_pending || []).join(' ')) : ''}">${protoListText(n.protocols, n.vhost_pending)}</td>
       <td>${n.port_start}-${n.port_end}</td><td>${n.free_count}/${n.port_count}</td>
       <td>${n.active ? '<span class="ok">启用</span>' : '<span class="bad">停用</span>'}</td>
       <td>${Number(n.month_used_gb || 0)} / ${Number(n.monthly_traffic_gb || 0) > 0 ? Number(n.monthly_traffic_gb) + ' GB' : '不限'}${n.traffic_exceeded ? ' <span class="bad">已用尽</span>' : ''}</td>
@@ -4960,11 +4960,14 @@ async function orderComplete(orderNo){ if(await appConfirm('确认手动开通�
 async function softwareLicenseToggle(id){ await api('/api/admin/software-licenses/toggle', {method:'POST', body:{id}}).then(loadAdmin).catch(e=>show(e.message,true)); }
 async function softwareLicenseUnbind(id){ if(await appConfirm('解绑后该授权码可被下一台客户服务器重新激活，确定？', {title:'解绑授权码'})) await api('/api/admin/software-licenses/unbind', {method:'POST', body:{id}}).then(r=>{loadAdmin().then(()=>show(r.message || '已解绑'));}).catch(e=>show(e.message,true)); }
 const NODE_PROTOCOLS = ['tcp','udp','http','https','stcp','xtcp','tcpmux'];
-function protoListText(protocols){
+function protoListText(protocols, pending){
   const list = Array.isArray(protocols) ? protocols.filter(p => NODE_PROTOCOLS.includes(p)) : [];
-  if(!list.length) return 'tcp/udp';
-  return list.length === NODE_PROTOCOLS.length ? '全部' : list.join('/');
+  const pend = (Array.isArray(pending) ? pending : []).filter(p => NODE_PROTOCOLS.includes(p) && !list.includes(p));
+  let text = list.length ? (list.length === NODE_PROTOCOLS.length ? '全部' : list.join('/')) : 'tcp/udp';
+  if(pend.length) text += `，${pend.join('/')}待就绪`;
+  return text;
 }
+let __editNodePending = [];
 function syncNodeProtoHint(){
   const form = document.querySelector('#editNodeForm');
   if(!form) return;
@@ -4974,8 +4977,10 @@ function syncNodeProtoHint(){
   const missing = [];
   if((checked.includes('http') || checked.includes('tcpmux')) && !(vhttp >= 1 && vhttp <= 65535)) missing.push('vhost HTTP 端口');
   if(checked.includes('https') && !(vhttps >= 1 && vhttps <= 65535)) missing.push('vhost HTTPS 端口');
+  let text = missing.length ? `缺少：${missing.join('、')}；保存时将实际探测 frps 监听端口，未就绪不开放` : '新启用 http/https/tcpmux 保存时将实际探测 frps 监听端口，未就绪不开放';
+  if(__editNodePending.length) text += `；${__editNodePending.join('/')} 待 frps vhost 端口就绪后自动开放`;
   const hint = document.querySelector('#nodeProtoHint');
-  if(hint) hint.textContent = missing.length ? `缺少：${missing.join('、')}` : '用户在该节点只能创建已勾选协议的隧道';
+  if(hint) hint.textContent = text;
 }
 function editNode(n){
   const card = document.querySelector('#editNodeCard');
@@ -4984,6 +4989,7 @@ function editNode(n){
   for(const k of ['id','region','name','server_addr','server_port','auth_token','note','bandwidth_mbps','monthly_traffic_gb']) f.elements[k].value = n[k] ?? '';
   f.elements.active.value = n.active ? '1' : '0';
   const protos = Array.isArray(n.protocols) ? n.protocols : [];
+  __editNodePending = Array.isArray(n.vhost_pending) ? n.vhost_pending : [];
   f.querySelectorAll('input[name="proto"]').forEach(cb => { cb.checked = protos.includes(cb.value); });
   f.elements.vhost_http_port.value = n.vhost_http_port ?? 0;
   f.elements.vhost_https_port.value = n.vhost_https_port ?? 0;

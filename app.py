@@ -35,7 +35,7 @@ import urllib.parse
 import threading
 
 APP_NAME = "frp-manager-lite"
-APP_VERSION = os.getenv("FML_PANEL_VERSION", "2.1.29")  # 面板版本，不是 frp 版本
+APP_VERSION = os.getenv("FML_PANEL_VERSION", "2.1.30")  # 面板版本，不是 frp 版本
 SERVER_START_TS = time.time()  # 进程启动时间，用于计算面板运行时间
 FRP_CLIENT_VERSION = os.getenv("FRP_CLIENT_VERSION", os.getenv("FRP_VERSION", "0.66.0"))
 BASE_DIR = Path(__file__).resolve().parent
@@ -1774,31 +1774,132 @@ def node_protocols_in_use(conn: sqlite3.Connection, node_id: int) -> set[str]:
     return {str(r["proxy_type"]).lower() for r in conn.execute("SELECT DISTINCT proxy_type FROM tunnels WHERE node_id=?", (node_id,))}
 
 
+def probe_vhost_port(host: str, port: int) -> tuple[bool, str]:
+    """实际探测 frps vhost 监听端口是否可连；返回（是否可连，中文原因）。"""
+    if not host:
+        return False, "节点地址无效，无法探测"
+    if not (1 <= int(port or 0) <= 65535):
+        return False, "vhost 端口未配置"
+    try:
+        with socket.create_connection((host, int(port)), timeout=NODE_CHECK_TIMEOUT):
+            return True, "端口可连接"
+    except Exception as e:
+        if isinstance(e, (TimeoutError, socket.timeout)):
+            return False, "连接超时"
+        if isinstance(e, ConnectionRefusedError):
+            return False, "端口未监听（frps 未开 vhost 或未重启）"
+        return False, f"不可达（{e.__class__.__name__}）"
+
+
 def check_node_vhost_ports(node: dict[str, Any]) -> dict[str, Any]:
-    """实际探测 vhost 监听端口是否可连；探测失败不代表阻断启用，但绝不假装已就绪。"""
+    """实际探测 vhost 监听端口是否可连；探测失败不阻断保存，但也绝不假装已就绪。"""
     host = split_node_host(str(node.get("server_addr", "")))
     result: dict[str, Any] = {}
     for key, port in (("vhost_http_port", int(node.get("vhost_http_port") or 0)), ("vhost_https_port", int(node.get("vhost_https_port") or 0))):
         if not (1 <= port <= 65535):
             continue
-        if not host:
-            result[f"{key}_ok"] = False
-            result[f"{key}_message"] = "节点地址无效，无法探测"
+        ok, msg = probe_vhost_port(host, port)
+        result[f"{key}_ok"] = ok
+        result[f"{key}_message"] = msg
+    return result
+
+
+def settle_requested_vhost_protocols(server_addr: Any, protocols: list[str], vhost_http_port: int, vhost_https_port: int) -> tuple[list[str], list[str]]:
+    """注册/新建节点：把请求的 vhost 协议按实际探测分成『当场开放』与『待就绪』。
+
+    安装脚本先注册、后安装 frps，探测不到属正常；不能阻断注册，也不能虚报已开放。
+    """
+    host = split_node_host(str(server_addr or ""))
+    enabled: list[str] = []
+    pending: list[str] = []
+    cache: dict[int, tuple[bool, str]] = {}
+    for proto in protocols:
+        if proto not in NODE_PROTOCOL_VHOST_PORTS:
+            continue
+        port = int(vhost_https_port if proto == "https" else vhost_http_port or 0)
+        if port not in cache:
+            cache[port] = probe_vhost_port(host, port)
+        (enabled if cache[port][0] else pending).append(proto)
+    return enabled, pending
+
+
+def vhost_protocols_requiring_probe(old_protocols: list[str], new_protocols: list[str], old_vhttp: int, new_vhttp: int, old_vhttps: int, new_vhttps: int) -> list[str]:
+    """节点编辑时需实际探测的 vhost 协议：新启用的，或沿用但换了监听端口的。
+
+    只改其他字段、协议与端口未动时不探测：存量协议的临时网络故障不阻断无关编辑。
+    """
+    need: list[str] = []
+    for proto, port_field in NODE_PROTOCOL_VHOST_PORTS.items():
+        if proto not in new_protocols:
+            continue
+        new_port = int(new_vhttps if port_field == "vhost_https_port" else new_vhttp or 0)
+        old_port = int(old_vhttps if port_field == "vhost_https_port" else old_vhttp or 0)
+        if proto not in old_protocols or new_port != old_port:
+            need.append(proto)
+    return need
+
+
+def enforce_vhost_protocols_ready(server_addr: Any, protocols: list[str], vhost_http_port: int, vhost_https_port: int) -> None:
+    """管理员节点编辑硬门禁：新启用的 http/tcpmux/https 必须实际探测到 frps 监听端口成功，否则抛错、库不落盘。"""
+    host = split_node_host(str(server_addr or ""))
+    cache: dict[int, tuple[bool, str]] = {}
+    problems: list[str] = []
+    for proto in protocols:
+        port = int(vhost_https_port if proto == "https" else vhost_http_port or 0)
+        if port not in cache:
+            cache[port] = probe_vhost_port(host, port)
+        ok, reason = cache[port]
+        if not ok:
+            problems.append(f"{proto.upper()}（vhost 端口 {port}）{reason}")
+    if problems:
+        raise ValueError(
+            "未确认 frps 实际监听，暂不开放：" + "；".join(problems)
+            + "。请先在 frps 配置对应 vhostHTTP(S)Port 并重启、放行防火墙，端口可连后再保存"
+        )
+
+
+def node_pending_protocols_of(row: sqlite3.Row | dict[str, Any]) -> list[str]:
+    """读取待就绪协议列表（注册时 frps 未就绪而未开放的 vhost 协议）。"""
+    raw = row_val(row, "vhost_pending", "") or ""
+    if isinstance(raw, (list, tuple)):
+        items = [str(x).strip().lower() for x in raw]
+    else:
+        try:
+            parsed = json.loads(str(raw)) if str(raw).strip() else []
+            items = [str(x).strip().lower() for x in parsed] if isinstance(parsed, list) else []
+        except (ValueError, TypeError):
+            items = []
+    return [p for p in NODE_PROTOCOL_VHOST_PORTS if p in items]
+
+
+def promote_node_pending_vhost(conn: sqlite3.Connection, node: dict[str, Any]) -> list[str]:
+    """探测待就绪协议；端口已实际监听的转正（并入开放白名单）。返回本次转正的协议。"""
+    pending = [p for p in node_pending_protocols_of(node) if p in NODE_PROTOCOL_VHOST_PORTS]
+    if not pending:
+        return []
+    enabled, still = settle_requested_vhost_protocols(node.get("server_addr", ""), pending, int(node.get("vhost_http_port", 0) or 0), int(node.get("vhost_https_port", 0) or 0))
+    if not enabled:
+        return []
+    merged = set(node_protocols_of(node)) | set(enabled)
+    conn.execute(
+        "UPDATE nodes SET protocols=?, vhost_pending=? WHERE id=?",
+        (json.dumps([p for p in NODE_PROTOCOL_CHOICES if p in merged]), json.dumps(still), int(node["id"])),
+    )
+    return enabled
+
+
+def promote_pending_vhost_protocols(rows: list[dict[str, Any]]) -> None:
+    """后台周期探测：待就绪协议探测到 frps 实际监听后自动开放。"""
+    for n in rows:
+        if not node_pending_protocols_of(n):
             continue
         try:
-            with socket.create_connection((host, port), timeout=NODE_CHECK_TIMEOUT):
-                result[f"{key}_ok"] = True
-                result[f"{key}_message"] = "端口可连接"
+            with db() as conn:
+                promoted = promote_node_pending_vhost(conn, n)
+            if promoted:
+                print(f"[{now()}] node {n.get('name')} vhost protocols ready: {','.join(promoted)}", flush=True)
         except Exception as e:
-            if isinstance(e, (TimeoutError, socket.timeout)):
-                msg = "连接超时"
-            elif isinstance(e, ConnectionRefusedError):
-                msg = "端口未监听（frps 未开 vhost 或未重启）"
-            else:
-                msg = f"不可达（{e.__class__.__name__}）"
-            result[f"{key}_ok"] = False
-            result[f"{key}_message"] = msg
-    return result
+            print(f"[{now()}] vhost pending promote error: {e!r}", flush=True)
 
 
 def node_traffic_exceeded(conn: sqlite3.Connection, node_id: int) -> bool:
@@ -1834,6 +1935,7 @@ def node_public(row: sqlite3.Row) -> dict[str, Any]:
         "owner_name": row_val(row, "owner_name", "") or "",
         "self_operated": int(row_val(row, "owner_id", 0) or 0) == 0,
         "protocols": node_protocols_of(row),
+        "vhost_pending": node_pending_protocols_of(row),
         "vhost_http_port": int(row_val(row, "vhost_http_port", 0) or 0),
         "vhost_https_port": int(row_val(row, "vhost_https_port", 0) or 0),
     }
@@ -1880,6 +1982,8 @@ def ensure_default_node(conn: sqlite3.Connection) -> int | None:
         conn.execute("ALTER TABLE nodes ADD COLUMN vhost_http_port INTEGER NOT NULL DEFAULT 0")
     if "vhost_https_port" not in cols:
         conn.execute("ALTER TABLE nodes ADD COLUMN vhost_https_port INTEGER NOT NULL DEFAULT 0")
+    if "vhost_pending" not in cols:
+        conn.execute("ALTER TABLE nodes ADD COLUMN vhost_pending TEXT NOT NULL DEFAULT ''")
     # 旧节点迁移：默认只开放 tcp/udp；已有非 tcp/udp 隧道的节点把在用协议并入白名单。
     # 只对空值（未迁移过）写入，幂等且不会静默降权存量节点。
     if conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='tunnels'").fetchone():
@@ -2226,6 +2330,11 @@ def refresh_node_health_snapshot() -> None:
         rows = [node_public(r) for r in conn.execute("SELECT * FROM nodes ORDER BY id")]
     if rows:
         probe_node_auth_ports(rows)
+    # 待就绪协议转正：注册早于 frps 部署的节点，frps 起来后自动开放对应协议
+    try:
+        promote_pending_vhost_protocols(rows)
+    except Exception:
+        pass
     # 从 frps dashboard 同步真实版本（插件协议里的 version 是 0.1.0，不可用）
     version_updates: list[tuple[str, int]] = []
     cred_map: dict[int, tuple[str, str]] = {}
@@ -6686,22 +6795,37 @@ class Handler(BaseHTTPRequestHandler):
                         # 重跑脚本不砍掉存量隧道在用的协议，避免重复部署静默降权；
                         # 未传的字段沿用节点现值，只有脚本显式传入才覆盖。
                         base = normalize_node_protocols(protocols_raw, vhost_http_port, vhost_https_port) if protocols_raw is not None else node_protocols_of(existing)
-                        chosen = [p for p in NODE_PROTOCOL_CHOICES if p in base or p in node_protocols_in_use(conn, node_id)]
                         vhost_http_port = int(data.get("vhost_http_port", existing["vhost_http_port"] or 0) or 0) if "vhost_http_port" in data else int(existing["vhost_http_port"] or 0)
                         vhost_https_port = int(data.get("vhost_https_port", existing["vhost_https_port"] or 0) or 0) if "vhost_https_port" in data else int(existing["vhost_https_port"] or 0)
+                        in_use = node_protocols_in_use(conn, node_id)
+                        old_enabled = node_protocols_of(existing)
+                        # vhost 协议按实际探测分流：探测成功才开放；存量已开放/在用的不降权；
+                        # 其余记为待就绪（注册先于 frps 安装属正常，面板探测到监听后自动开放）
+                        vhost_requested = [p for p in NODE_PROTOCOL_CHOICES if p in base and p in NODE_PROTOCOL_VHOST_PORTS]
+                        enabled_vhost, pending_vhost = settle_requested_vhost_protocols(server_addr, vhost_requested, vhost_http_port, vhost_https_port)
+                        keep_vhost = list(enabled_vhost)
+                        for p in vhost_requested:
+                            if (p in in_use or p in old_enabled) and p not in keep_vhost:
+                                keep_vhost.append(p)
+                        chosen = [p for p in NODE_PROTOCOL_CHOICES if (p not in NODE_PROTOCOL_VHOST_PORTS and (p in base or p in in_use)) or p in keep_vhost]
+                        pending_vhost = [p for p in pending_vhost if p not in chosen]
                     else:
                         chosen = node_protocols_of(existing)
                         vhost_http_port = int(existing["vhost_http_port"] or 0)
                         vhost_https_port = int(existing["vhost_https_port"] or 0)
+                        pending_vhost = node_pending_protocols_of(existing)
                     conn.execute(
-                        "UPDATE nodes SET region=?, server_addr=?, server_port=?, port_start=?, port_end=?, web_port=?, dashboard_url=?, dashboard_user=?, dashboard_password=?, bandwidth_mbps=?, note=?, active=1, protocols=?, vhost_http_port=?, vhost_https_port=? WHERE id=?",
-                        (region, server_addr, server_port, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, note, json.dumps(chosen), vhost_http_port, vhost_https_port, node_id),
+                        "UPDATE nodes SET region=?, server_addr=?, server_port=?, port_start=?, port_end=?, web_port=?, dashboard_url=?, dashboard_user=?, dashboard_password=?, bandwidth_mbps=?, note=?, active=1, protocols=?, vhost_http_port=?, vhost_https_port=?, vhost_pending=? WHERE id=?",
+                        (region, server_addr, server_port, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, note, json.dumps(chosen), vhost_http_port, vhost_https_port, json.dumps(pending_vhost), node_id),
                     )
                     reused = True
                 else:
+                    # 全新注册：vhost 协议同样实测后开放；frps 未就绪时记待就绪，不虚报开放
+                    enabled_vhost, pending_vhost = settle_requested_vhost_protocols(server_addr, [p for p in chosen if p in NODE_PROTOCOL_VHOST_PORTS], vhost_http_port, vhost_https_port)
+                    chosen = [p for p in chosen if p not in NODE_PROTOCOL_VHOST_PORTS or p in enabled_vhost]
                     cur = conn.execute(
-                        "INSERT INTO nodes(region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, note, active, created_at, protocols, vhost_http_port, vhost_https_port) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, note, 1, now(), json.dumps(chosen), vhost_http_port, vhost_https_port),
+                        "INSERT INTO nodes(region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, note, active, created_at, protocols, vhost_http_port, vhost_https_port, vhost_pending) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, note, 1, now(), json.dumps(chosen), vhost_http_port, vhost_https_port, json.dumps(pending_vhost)),
                     )
                     node_id = cur.lastrowid
                 # 端口池（新建或补建）
@@ -6711,7 +6835,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             # 节点接入：立即连续探测几次确认正常（不阻塞响应）
             spawn_new_node_verify({"name": name, "server_addr": server_addr, "server_port": server_port, "active": True})
-            self.send_json({"ok": True, "message": f"节点 {name} {'已重新部署' if reused else '注册成功'}", "node_id": node_id, "reused": reused}, 200 if reused else 201)
+            pending_note = "；" + "/".join(p.upper() for p in pending_vhost) + " 待 frps vhost 端口就绪后自动开放" if pending_vhost else ""
+            self.send_json({"ok": True, "message": f"节点 {name} {'已重新部署' if reused else '注册成功'}{pending_note}", "node_id": node_id, "reused": reused, "vhost_pending": pending_vhost}, 200 if reused else 201)
         except ValueError as e:
             self.send_json({"ok": False, "error": str(e)}, 400)
         except Exception as e:
@@ -7796,6 +7921,7 @@ class Handler(BaseHTTPRequestHandler):
                     "port_count": n.get("port_count", 0),
                     "free_count": n.get("free_count", 0),
                     "protocols": n.get("protocols", []),
+                    "vhost_pending": n.get("vhost_pending", []),
                     "vhost_http_port": int(n.get("vhost_http_port", 0) or 0),
                     "vhost_https_port": int(n.get("vhost_https_port", 0) or 0),
                 }
@@ -9520,22 +9646,28 @@ class Handler(BaseHTTPRequestHandler):
             vhost_https_port = int(data.get("vhost_https_port", 0) or 0)
             validate_node_vhost_ports(server_port, port_start, port_end, vhost_http_port, vhost_https_port)
             protocols = normalize_node_protocols(data.get("protocols", NODE_DEFAULT_PROTOCOLS), vhost_http_port, vhost_https_port)
+            # vhost 协议需实际探测到 frps 监听才当场开放；探测不到（如 frps 未部署）记为待就绪，不虚报开放
+            enabled_vhost, pending_vhost = settle_requested_vhost_protocols(server_addr, [p for p in protocols if p in NODE_PROTOCOL_VHOST_PORTS], vhost_http_port, vhost_https_port)
+            protocols = [p for p in NODE_PROTOCOL_CHOICES if p in protocols and (p not in NODE_PROTOCOL_VHOST_PORTS or p in enabled_vhost)]
             with db() as conn:
                 cur = conn.execute(
-                    "INSERT INTO nodes(region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, active, note, created_at, expires_at, protocols, vhost_http_port, vhost_https_port) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, 1, note, now(), expires_at, json.dumps(protocols), vhost_http_port, vhost_https_port),
+                    "INSERT INTO nodes(region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, active, note, created_at, expires_at, protocols, vhost_http_port, vhost_https_port, vhost_pending) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, 1, note, now(), expires_at, json.dumps(protocols), vhost_http_port, vhost_https_port, json.dumps(pending_vhost)),
                 )
                 node_id = int(cur.lastrowid)
                 conn.executemany("INSERT OR IGNORE INTO ports(node_id, port, created_at) VALUES(?,?,?)", [(node_id, p, now()) for p in range(port_start, port_end + 1)])
             # 新节点创建：立即连续探测几次确认正常（不阻塞响应）
             spawn_new_node_verify({"name": name, "server_addr": server_addr, "server_port": server_port, "active": True})
-            # vhost 协议启用时当场探测端口（尽力而为，不作为启用开关，结果随响应返回）
+            # vhost 端口当场探测（尽力而为，不阻断保存，结果随响应返回）
             probe = check_node_vhost_ports({"server_addr": server_addr, "vhost_http_port": vhost_http_port, "vhost_https_port": vhost_https_port})
             probe_note = ""
             for key in ("vhost_http_port", "vhost_https_port"):
                 if probe.get(f"{key}_ok") is False:
                     probe_note = "；注意：vhost 端口当前探测不可达，请确认 frps 已监听并放行防火墙"
-            self.send_json({"ok": True, "message": f"节点 {region} / {name} 已创建{probe_note}", "vhost_probe": probe})
+            pending_note = "；".join([p.upper() for p in pending_vhost])
+            if pending_note:
+                probe_note += f"；{pending_note} 待 frps vhost 端口就绪后自动开放"
+            self.send_json({"ok": True, "message": f"节点 {region} / {name} 已创建{probe_note}", "vhost_probe": probe, "vhost_pending": pending_vhost})
         except sqlite3.IntegrityError:
             self.send_json({"ok": False, "error": "节点名称已存在"}, 400)
         except Exception as e:
@@ -9602,17 +9734,32 @@ class Handler(BaseHTTPRequestHandler):
                                 blocking.append(f"{p}×{c}")
                         if blocking:
                             raise ValueError("节点上仍有隧道在使用即将关闭的协议（" + "、".join(blocking) + "），请先迁移或删除这些隧道再保存")
+                    # 硬门禁：新启用（或沿用但换监听端口）的 http/tcpmux/https 必须实际探测到
+                    # frps 监听端口成功才落库；探测失败抛中文错误、数据库不变。
+                    gate_protocols = vhost_protocols_requiring_probe(
+                        node_protocols_of(row), protocols,
+                        int(row["vhost_http_port"] or 0), vhost_http_port,
+                        int(row["vhost_https_port"] or 0), vhost_https_port,
+                    )
+                    if gate_protocols:
+                        enforce_vhost_protocols_ready(server_addr, gate_protocols, vhost_http_port, vhost_https_port)
+                    # 已启用的协议退出待就绪队列；未勾选的保持待就绪，等面板探测到端口后自动开放
+                    vhost_pending = [p for p in node_pending_protocols_of(row) if p not in protocols]
+                else:
+                    vhost_pending = node_pending_protocols_of(row)
                 conn.execute(
-                    "UPDATE nodes SET region=?, name=?, server_addr=?, server_port=?, auth_token=?, web_port=?, dashboard_url=?, dashboard_user=?, dashboard_password=?, bandwidth_mbps=?, monthly_traffic_bytes=?, active=?, note=?, expires_at=?, frps_version=?, protocols=?, vhost_http_port=?, vhost_https_port=? WHERE id=?",
-                    (region, name, server_addr, server_port, auth_token, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, active, note, expires_at, manual_ver, json.dumps(protocols), vhost_http_port, vhost_https_port, node_id),
+                    "UPDATE nodes SET region=?, name=?, server_addr=?, server_port=?, auth_token=?, web_port=?, dashboard_url=?, dashboard_user=?, dashboard_password=?, bandwidth_mbps=?, monthly_traffic_bytes=?, active=?, note=?, expires_at=?, frps_version=?, protocols=?, vhost_http_port=?, vhost_https_port=?, vhost_pending=? WHERE id=?",
+                    (region, name, server_addr, server_port, auth_token, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, active, note, expires_at, manual_ver, json.dumps(protocols), vhost_http_port, vhost_https_port, json.dumps(vhost_pending), node_id),
                 )
-            # vhost 端口当场探测（尽力而为，不阻断保存，结果随响应返回）
+            # vhost 端口当场探测（尽力而为，仅回报状态，不阻断保存）
             probe = check_node_vhost_ports({"server_addr": server_addr, "vhost_http_port": vhost_http_port, "vhost_https_port": vhost_https_port})
             probe_note = ""
             for key in ("vhost_http_port", "vhost_https_port"):
                 if probe.get(f"{key}_ok") is False:
                     probe_note = "；注意：vhost 端口当前探测不可达，请确认 frps 已监听并放行防火墙"
-            self.send_json({"ok": True, "message": f"节点 {region} / {name} 已更新{probe_note}", "vhost_probe": probe})
+            if vhost_pending:
+                probe_note += "；" + "/".join(p.upper() for p in vhost_pending) + " 待 frps vhost 端口就绪后自动开放"
+            self.send_json({"ok": True, "message": f"节点 {region} / {name} 已更新{probe_note}", "vhost_probe": probe, "vhost_pending": vhost_pending})
         except sqlite3.IntegrityError:
             self.send_json({"ok": False, "error": "节点名称已存在"}, 400)
         except Exception as e:
