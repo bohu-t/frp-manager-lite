@@ -2921,19 +2921,21 @@ function renderNewNode(){
   const tunnelRows = (nnState.tunnels || []).map((t, i) => {
     const used = new Set((nnState.tunnels || []).map(x => Number(x.remote_port || 0)).filter(Boolean));
     const opts = portPool.map(pt => `<option value="${pt}" ${Number(t.remote_port) === Number(pt) ? 'selected' : ''}${used.has(pt) && Number(t.remote_port) !== Number(pt) ? ' disabled' : ''}>${pt}</option>`).join('');
+    const domain = ["http","https","tcpmux"].includes(t.proxy_type);
+    const secret = ["stcp","xtcp"].includes(t.proxy_type);
     return `<div class="nn-tunnel-row">
       <label class="nn-field"><span>隧道名称</span><input value="${esc(t.name || '')}" maxlength="40" oninput="nnTunnelSet(${i},'name',this.value)"></label>
       <label class="nn-field"><span>协议</span><select onchange="nnTunnelSet(${i},'proxy_type',this.value)">${(nnAllowedProtocols() || ['tcp','udp']).map(pt => `<option value="${pt}"${t.proxy_type === pt ? ' selected' : ''}>${pt.toUpperCase()}</option>`).join('')}</select></label>
       <label class="nn-field"><span>本地地址</span><input value="${esc(t.local_ip || '127.0.0.1')}" maxlength="60" placeholder="127.0.0.1" oninput="nnTunnelSet(${i},'local_ip',this.value)"></label>
       <label class="nn-field"><span>本地端口</span><input type="number" min="1" max="65535" value="${Number(t.local_port || 0)}" oninput="nnTunnelSet(${i},'local_port',this.value)"></label>
-      <label class="nn-field"><span>公网端口</span><select onchange="nnTunnelSet(${i},'remote_port',this.value)">${opts || '<option value="0">暂无可用端口</option>'}</select></label>
+      ${!domain && !secret ? `<label class="nn-field"><span>公网端口</span><select onchange="nnTunnelSet(${i},'remote_port',this.value)">${opts || '<option value="0">暂无可用端口</option>'}</select></label>` : domain ? `<label class="nn-field"><span>自定义域名</span><input value="${esc(t.custom_domains || '')}" placeholder="app.example.com" oninput="nnTunnelSet(${i},'custom_domains',this.value)"></label>` : `<label class="nn-field"><span>访问密钥（留空自动生成）</span><input value="${esc(t.secret_key || '')}" oninput="nnTunnelSet(${i},'secret_key',this.value)"></label>`}
       <button type="button" class="node-action node-action-danger" onclick="nnTunnelRemove(${i})">删除</button>
     </div>`;
   }).join('');
   const step4 = !nnState.planId ? emptyHint('请先选择套餐，随后可预分配端口并创建隧道') : `<div class="nn-tunnel-wrap">
       <p class="muted small">公网端口已按套餐预分配，开通后立即生效。可先配置需要映射的本地服务，最多 ${maxTunnels} 条。</p>
       <div class="nn-tunnel-list">${tunnelRows}</div>
-      <button type="button" class="secondary" ${(nnState.tunnels || []).length >= Math.min(maxTunnels, portPool.length || maxTunnels) ? 'disabled' : ''} onclick="nnTunnelAdd()">+ 添加隧道</button>
+      <button type="button" class="secondary" ${(nnState.tunnels || []).length >= maxTunnels ? 'disabled' : ''} onclick="nnTunnelAdd()">+ 添加隧道</button>
     </div>`;
   const tunnelSummary = (nnState.tunnels || []).filter(t => t.name).map(t => `${esc(t.name)} ${esc(t.proxy_type.toUpperCase())} ${t.remote_port || '-'}`).join('、');
   const step5 = `<div class="nn-pay-panel">
@@ -3081,12 +3083,17 @@ function nnTunnelSet(i, key, value){
   const t = (nnState.tunnels || [])[i];
   if(!t) return;
   t[key] = (key === 'local_port' || key === 'remote_port') ? Number(value || 0) : value;
+  if(key === 'proxy_type'){
+    if(!['tcp','udp'].includes(value)) t.remote_port = 0;
+    else if(!t.remote_port) t.remote_port = (nnState.ports || []).find(p => !nnState.tunnels.some(x => x !== t && Number(x.remote_port) === Number(p))) || 0;
+    renderNewNode();
+  }
 }
 
 function nnTunnelAdd(){
   const plan = ((window.__nnData || {}).plans || []).find(p => Number(p.id) === Number(nnState.planId)) || {};
   const maxPorts = Math.max(1, Math.min(20, Number(plan.max_ports || 1)));
-  if((nnState.tunnels || []).length >= Math.min(maxPorts, (nnState.ports || []).length || maxPorts)) return;
+  if((nnState.tunnels || []).length >= maxPorts) return;
   const used = new Set(nnState.tunnels.map(t => Number(t.remote_port || 0)));
   const free = (nnState.ports || []).find(pt => !used.has(Number(pt))) || 0;
   nnState.tunnels.push({ name: '', proxy_type: (nnAllowedProtocols() || ['tcp','udp']).includes('tcp') ? 'tcp' : (nnAllowedProtocols()[0] || 'tcp'), local_port: 8080 + nnState.tunnels.length, remote_port: free });
@@ -3128,11 +3135,13 @@ async function nnPay(){
       if((nnState.tunnels || []).length && named.length !== (nnState.tunnels || []).length){ fail('有隧道未填写名称'); return; }
       const dupNames = named.map(t => String(t.name).trim()).filter((n, i, arr) => arr.indexOf(n) !== i);
       if(dupNames.length){ fail(`隧道名称「${dupNames[0]}」重复，请更换`); return; }
-      const tunnels = named.map(t => ({name:String(t.name).trim(), proxy_type:t.proxy_type, local_ip:String(t.local_ip || '127.0.0.1').trim() || '127.0.0.1', local_port:Number(t.local_port), remote_port:Number(t.remote_port || 0)}));
+      const tunnels = named.map(t => ({name:String(t.name).trim(), proxy_type:t.proxy_type, local_ip:String(t.local_ip || '127.0.0.1').trim() || '127.0.0.1', local_port:Number(t.local_port), remote_port:Number(t.remote_port || 0), custom_domains:String(t.custom_domains || '').trim(), secret_key:String(t.secret_key || '').trim()}));
       const r = await api('/api/user/orders', {method:'POST', body:{plan_id:nnState.planId, node_id:nnState.nodeId, tunnels}});
       nnPayClose();
       nnState = { region:'', nodeId:0, planId:0, ports:[], tunnels:[] };
       await loadMyPlans();
+      const generated = (r.order && r.order.tunnels || []).filter(t => ['stcp','xtcp'].includes(t.proxy_type));
+      if(generated.length) await appAlert(generated.map(t => `${t.name}：${t.secret_key}`).join('\n'), {title:'访问密钥，请保存'});
       show(r.message || '开通成功');
     }catch(err){
       const hint = document.querySelector('#nnPayHint');

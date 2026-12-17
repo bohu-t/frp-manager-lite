@@ -5998,21 +5998,10 @@ def create_order(user: sqlite3.Row, plan_id: int, provider: str = "", node_id: i
         if plan_node_id and plan_node_id != int(node_id or 0):
             return False, "该套餐不适用于所选节点，请重新选择", None
 
-        if tunnels and int(node_id or 0):
-            allowed_protocols = set(node_protocols_of(conn.execute("SELECT * FROM nodes WHERE id=?", (int(node_id),)).fetchone() or {}))
-            seen: set[str] = set()
-            for item in tunnels:
-                nm = str(item.get("name", "")).strip()
-                if not nm:
-                    return False, "请填写隧道名称", None
-                if nm in seen:
-                    return False, f"隧道名称「{nm}」重复，请更换", None
-                seen.add(nm)
-                if conn.execute("SELECT 1 FROM tunnels WHERE node_id=? AND name=?", (int(node_id), nm)).fetchone():
-                    return False, f"隧道名称「{nm}」已被使用，请更换", None
-                proxy_type = str(item.get("proxy_type", "tcp")).lower()
-                if proxy_type not in allowed_protocols:
-                    return False, f"所选节点未开放 {proxy_type.upper()} 协议，无法预配置该隧道", None
+        try:
+            prepared = validate_preconfigured_tunnels(conn, user, int(node_id or 0), tunnels or [], plan)
+        except (ValueError, TypeError) as exc:
+            return False, str(exc), None
 
         cost = int(row_val(plan, "price", 0) or 0)
         balance = q2(row_val(conn.execute("SELECT balance FROM users WHERE id=?", (user["id"],)).fetchone(), "balance", 0))
@@ -6041,7 +6030,11 @@ def create_order(user: sqlite3.Row, plan_id: int, provider: str = "", node_id: i
         allowed_ports = [int(x["port"]) for x in conn.execute(
             "SELECT port FROM user_plan_ports WHERE user_plan_id=? AND release_at=0 ORDER BY port",
             (new_plan_row["id"],)).fetchall()] if new_plan_row else []
-        created_tunnels = create_preconfigured_tunnels(conn, user, int(node_id or 0), tunnels or [], int(plan["max_ports"] or 0), allowed_ports, int(new_plan_row["id"]) if new_plan_row else 0)
+        try:
+            created_tunnels = create_preconfigured_tunnels(conn, user, int(node_id or 0), prepared, int(plan["max_ports"] or 0), allowed_ports, int(new_plan_row["id"]) if new_plan_row else 0)
+        except (ValueError, sqlite3.Error) as exc:
+            conn.rollback()
+            return False, f"预配置隧道创建失败：{exc}", None
         # 收益改为按交付进度结算，购买时不再预生成待结算记录
         conn.execute("UPDATE orders SET status='paid', paid_at=?, updated_at=? WHERE id=?", (now(), now(), order["id"]))
         provision_msg = msg
@@ -6054,54 +6047,90 @@ def create_order(user: sqlite3.Row, plan_id: int, provider: str = "", node_id: i
     return True, ("购买成功，已叠加到原套餐" if provision_msg == "已叠加到原套餐" else "购买成功，套餐已开通"), payload
 
 
-def create_preconfigured_tunnels(conn: sqlite3.Connection, user: sqlite3.Row, node_id: int, items: list[dict[str, Any]], max_ports: int, allowed_ports: list[int] | None = None, plan_id: int = 0) -> list[dict[str, Any]]:
-    """开通后按用户预配置创建隧道，端口优先使用本次套餐分配的端口。
-
-    协议受节点白名单约束：白名单外的隧道直接拒绝，避免静默丢弃让用户以为已创建。
-    """
-    if not items or not node_id:
+def validate_preconfigured_tunnels(conn: sqlite3.Connection, user: sqlite3.Row, node_id: int,
+                                   items: list[dict[str, Any]], plan: sqlite3.Row) -> list[dict[str, Any]]:
+    """先验证整批预配置；任何失败都不能进入扣款阶段。"""
+    if not items:
         return []
-    allowed_protocols = set(node_protocols_of(conn.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone() or {}))
-    owned = [int(p) for p in (allowed_ports or [])] or [int(r["port"]) for r in conn.execute(
-        "SELECT port FROM ports WHERE node_id=? AND user_id=? ORDER BY port", (node_id, user["id"])).fetchall()]
+    if not node_id or len(items) > min(20, max(1, int(plan["max_ports"] or 0))):
+        raise ValueError("预配置隧道数量超出套餐限制或未选择节点")
+    node = conn.execute("SELECT * FROM nodes WHERE id=? AND active=1", (node_id,)).fetchone()
+    if not node:
+        raise ValueError("所选实例不存在或已停用")
+    allowed = set(node_protocols_of(node))
+    names: set[str] = set()
+    wanted: set[int] = set()
+    result = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("隧道配置格式不合法")
+        name = str(item.get("name", "")).strip()
+        proto = str(item.get("proxy_type", "tcp")).lower()
+        if not name or len(name) > 40 or not name.replace("_", "").replace("-", "").isalnum():
+            raise ValueError("隧道名称只能包含字母、数字、下划线、短横线，长度 1-40")
+        if name in names or conn.execute("SELECT 1 FROM tunnels WHERE node_id=? AND name=?", (node_id, name)).fetchone():
+            raise ValueError(f"隧道名称「{name}」重复或已被使用")
+        names.add(name)
+        if proto not in allowed:
+            raise ValueError(f"所选节点未开放 {proto.upper()} 协议")
+        local_port = int(item.get("local_port", 0))
+        if not 1 <= local_port <= 65535:
+            raise ValueError("本地端口不合法")
+        remote = int(item.get("remote_port", 0) or 0) if proto in REMOTE_PORT_PROXY_TYPES else 0
+        if remote:
+            if not 1 <= remote <= 65535 or remote in wanted:
+                raise ValueError("公网端口不合法或重复")
+            wanted.add(remote)
+            owner = conn.execute("SELECT user_id FROM ports WHERE node_id=? AND port=?", (node_id, remote)).fetchone()
+            if not owner or owner["user_id"] not in (None, user["id"]):
+                raise ValueError("公网端口不属于当前账号或待购买套餐")
+            if conn.execute("SELECT 1 FROM tunnels WHERE node_id=? AND remote_port=? AND proxy_type IN ('tcp','udp')", (node_id, remote)).fetchone():
+                raise ValueError("公网端口已被占用")
+        domains = ",".join(d.strip().lower() for d in str(item.get("custom_domains", "") or "").replace("\n", ",").split(",") if d.strip())[:500]
+        secret = str(item.get("secret_key", "") or "").strip()[:120]
+        if proto in DOMAIN_PROXY_TYPES:
+            if not domains:
+                raise ValueError(f"{proto.upper()} 必须填写自定义域名")
+            vhost = int(node["vhost_https_port"] if proto == "https" else node["vhost_http_port"] or 0)
+            if not vhost:
+                raise ValueError(f"{proto.upper()} vhost 未就绪")
+            if (plan["billing_mode"] or "time") != "time" or int(plan["traffic_limit_bytes"] or 0):
+                raise ValueError("含流量额度套餐不能预建域名隧道")
+            quota_active = conn.execute("SELECT 1 FROM user_plans WHERE user_id=? AND quota_bytes>0 AND status='active' AND (expires_at=0 OR expires_at>?) LIMIT 1", (user["id"], now())).fetchone()
+            unlimited_active = conn.execute("SELECT 1 FROM user_plans WHERE user_id=? AND billing_mode='time' AND quota_bytes=0 AND status='active' AND (expires_at=0 OR expires_at>?) LIMIT 1", (user["id"], now())).fetchone()
+            if quota_active and not unlimited_active:
+                raise ValueError("已有流量套餐无法计量域名隧道，请先处理套餐冲突")
+        if proto in SECRET_KEY_PROXY_TYPES and not secret:
+            secret = secrets.token_urlsafe(16)
+        result.append(dict(name=name, proxy_type=proto, local_ip=str(item.get("local_ip", "127.0.0.1") or "127.0.0.1").strip()[:60],
+                           local_port=local_port, remote_port=remote, custom_domains=domains, secret_key=secret))
+    return result
+
+
+def create_preconfigured_tunnels(conn: sqlite3.Connection, user: sqlite3.Row, node_id: int, items: list[dict[str, Any]], max_ports: int, allowed_ports: list[int] | None = None, plan_id: int = 0) -> list[dict[str, Any]]:
+    if not items:
+        return []
+    owned = [int(p) for p in (allowed_ports or [])]
     used = {int(r["remote_port"]) for r in conn.execute(
-        "SELECT remote_port FROM tunnels WHERE node_id=? AND proxy_type IN ('tcp','udp') AND remote_port>0", (node_id,)).fetchall()}
+        "SELECT remote_port FROM tunnels WHERE node_id=? AND proxy_type IN ('tcp','udp') AND remote_port>0", (node_id,))}
     free = [p for p in owned if p not in used]
-    created: list[dict[str, Any]] = []
-    limit = max_ports if max_ports > 0 else len(free)
-    for item in items[:max(1, min(limit, 20))]:
-        try:
-            name = str(item.get("name", "")).strip()[:40]
-            if not name or not name.replace("_", "").replace("-", "").isalnum():
-                continue
-            proxy_type = str(item.get("proxy_type", "tcp")).lower()
-            if proxy_type not in allowed_protocols:
-                raise ValueError(f"节点未开放 {proxy_type.upper()} 协议")
-            local_port = int(item.get("local_port", 0))
-            if not (1 <= local_port <= 65535):
-                continue
-            local_ip = str(item.get("local_ip", "127.0.0.1")).strip()[:60] or "127.0.0.1"
-            custom_domains = ",".join([d.strip().lower() for d in str(item.get("custom_domains", "") or "").replace("\n", ",").split(",") if d.strip()])[:500]
-            secret_key = str(item.get("secret_key", "") or "").strip()[:120]
-            port = 0
-            if proxy_type in REMOTE_PORT_PROXY_TYPES:
-                want = int(item.get("remote_port", 0) or 0)
-                port = want if want in free else (free[0] if free else 0)
-                if not port:
-                    continue
-                free.remove(port)
-            elif proxy_type in DOMAIN_PROXY_TYPES and not custom_domains:
-                raise ValueError(f"{proxy_type.upper()} 隧道需要填写自定义域名")
-            if conn.execute("SELECT 1 FROM tunnels WHERE node_id=? AND name=?", (node_id, name)).fetchone():
-                continue
-            if proxy_type in SECRET_KEY_PROXY_TYPES and not secret_key:
-                secret_key = secrets.token_urlsafe(16)
-            conn.execute(
-                "INSERT INTO tunnels(node_id, user_id, plan_id, name, proxy_type, local_ip, local_port, remote_port, custom_domains, secret_key, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                (node_id, user["id"], int(plan_id or 0), name, proxy_type, local_ip, local_port, port, custom_domains, secret_key, now()))
-            created.append({"name": name, "proxy_type": proxy_type, "local_port": local_port, "remote_port": port})
-        except Exception:
-            continue
+    created = []
+    for item in items:
+        port = item["remote_port"]
+        if item["proxy_type"] in REMOTE_PORT_PROXY_TYPES:
+            if port:
+                if port not in free:
+                    raise ValueError("预选公网端口未分配给本次实例或已被占用")
+            else:
+                if not free:
+                    raise ValueError("没有可用公网端口")
+                port = free[0]
+            free.remove(port)
+        conn.execute("INSERT INTO tunnels(node_id, user_id, plan_id, name, proxy_type, local_ip, local_port, remote_port, custom_domains, secret_key, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                     (node_id, user["id"], plan_id, item["name"], item["proxy_type"], item["local_ip"], item["local_port"], port, item["custom_domains"], item["secret_key"], now()))
+        created.append({**item, "remote_port": port})
+    if len(created) != len(items):
+        raise ValueError("预配置隧道数量不符")
     return created
 
 
