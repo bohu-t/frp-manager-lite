@@ -2872,7 +2872,7 @@ function renderNewNode(){
         <span class="nn-hero-badge ${stateClass}">${stateClass === 'maintenance' ? '🔧' : (stateClass === 'online' ? '●' : '!')} ${stateText}</span>
       </span>
       <span class="nn-rows">
-        <span class="nn-row"><span class="nn-row-icon">${icoCube}</span><span class="nn-row-label">frps 版本</span><b class="nn-row-value">${esc(n.frps_version || '-')}</b></span>
+        <span class="nn-row"><span class="nn-row-icon">${icoCube}</span><span class="nn-row-label">带宽</span><b class="nn-row-value">${Number(n.bandwidth_mbps || 0) > 0 ? Number(n.bandwidth_mbps) + ' Mbps' : '不限'}</b></span>
         <span class="nn-row"><span class="nn-row-icon">${icoCal}</span><span class="nn-row-label">上架天数</span><b class="nn-row-value">${days} 天</b></span>
         <span class="nn-row"><span class="nn-row-icon">${icoClock}</span><span class="nn-row-label">最大续期时间</span><b class="nn-row-value">${n.expires_at ? fmtTs(n.expires_at).slice(0, 10) : '不限'}</b></span>
         <span class="nn-row"><span class="nn-row-icon">${icoDb}</span><span class="nn-row-label">月流量限制</span><b class="nn-row-value">${Number(n.monthly_traffic_gb || 0) > 0 ? Number(n.monthly_traffic_gb) + ' GB' : '不限'}</b></span>
