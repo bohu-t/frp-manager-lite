@@ -5999,6 +5999,7 @@ def create_order(user: sqlite3.Row, plan_id: int, provider: str = "", node_id: i
             return False, "该套餐不适用于所选节点，请重新选择", None
 
         if tunnels and int(node_id or 0):
+            allowed_protocols = set(node_protocols_of(conn.execute("SELECT * FROM nodes WHERE id=?", (int(node_id),)).fetchone() or {}))
             seen: set[str] = set()
             for item in tunnels:
                 nm = str(item.get("name", "")).strip()
@@ -6009,6 +6010,9 @@ def create_order(user: sqlite3.Row, plan_id: int, provider: str = "", node_id: i
                 seen.add(nm)
                 if conn.execute("SELECT 1 FROM tunnels WHERE node_id=? AND name=?", (int(node_id), nm)).fetchone():
                     return False, f"隧道名称「{nm}」已被使用，请更换", None
+                proxy_type = str(item.get("proxy_type", "tcp")).lower()
+                if proxy_type not in allowed_protocols:
+                    return False, f"所选节点未开放 {proxy_type.upper()} 协议，无法预配置该隧道", None
 
         cost = int(row_val(plan, "price", 0) or 0)
         balance = q2(row_val(conn.execute("SELECT balance FROM users WHERE id=?", (user["id"],)).fetchone(), "balance", 0))
@@ -6051,9 +6055,13 @@ def create_order(user: sqlite3.Row, plan_id: int, provider: str = "", node_id: i
 
 
 def create_preconfigured_tunnels(conn: sqlite3.Connection, user: sqlite3.Row, node_id: int, items: list[dict[str, Any]], max_ports: int, allowed_ports: list[int] | None = None, plan_id: int = 0) -> list[dict[str, Any]]:
-    """开通后按用户预配置创建隧道，端口优先使用本次套餐分配的端口。"""
+    """开通后按用户预配置创建隧道，端口优先使用本次套餐分配的端口。
+
+    协议受节点白名单约束：白名单外的隧道直接拒绝，避免静默丢弃让用户以为已创建。
+    """
     if not items or not node_id:
         return []
+    allowed_protocols = set(node_protocols_of(conn.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone() or {}))
     owned = [int(p) for p in (allowed_ports or [])] or [int(r["port"]) for r in conn.execute(
         "SELECT port FROM ports WHERE node_id=? AND user_id=? ORDER BY port", (node_id, user["id"])).fetchall()]
     used = {int(r["remote_port"]) for r in conn.execute(
@@ -6067,22 +6075,30 @@ def create_preconfigured_tunnels(conn: sqlite3.Connection, user: sqlite3.Row, no
             if not name or not name.replace("_", "").replace("-", "").isalnum():
                 continue
             proxy_type = str(item.get("proxy_type", "tcp")).lower()
-            if proxy_type not in ("tcp", "udp"):
-                continue
+            if proxy_type not in allowed_protocols:
+                raise ValueError(f"节点未开放 {proxy_type.upper()} 协议")
             local_port = int(item.get("local_port", 0))
             if not (1 <= local_port <= 65535):
                 continue
             local_ip = str(item.get("local_ip", "127.0.0.1")).strip()[:60] or "127.0.0.1"
-            want = int(item.get("remote_port", 0) or 0)
-            port = want if want in free else (free[0] if free else 0)
-            if not port:
-                continue
-            free.remove(port)
+            custom_domains = ",".join([d.strip().lower() for d in str(item.get("custom_domains", "") or "").replace("\n", ",").split(",") if d.strip()])[:500]
+            secret_key = str(item.get("secret_key", "") or "").strip()[:120]
+            port = 0
+            if proxy_type in REMOTE_PORT_PROXY_TYPES:
+                want = int(item.get("remote_port", 0) or 0)
+                port = want if want in free else (free[0] if free else 0)
+                if not port:
+                    continue
+                free.remove(port)
+            elif proxy_type in DOMAIN_PROXY_TYPES and not custom_domains:
+                raise ValueError(f"{proxy_type.upper()} 隧道需要填写自定义域名")
             if conn.execute("SELECT 1 FROM tunnels WHERE node_id=? AND name=?", (node_id, name)).fetchone():
                 continue
+            if proxy_type in SECRET_KEY_PROXY_TYPES and not secret_key:
+                secret_key = secrets.token_urlsafe(16)
             conn.execute(
                 "INSERT INTO tunnels(node_id, user_id, plan_id, name, proxy_type, local_ip, local_port, remote_port, custom_domains, secret_key, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                (node_id, user["id"], int(plan_id or 0), name, proxy_type, local_ip, local_port, port, "", "", now()))
+                (node_id, user["id"], int(plan_id or 0), name, proxy_type, local_ip, local_port, port, custom_domains, secret_key, now()))
             created.append({"name": name, "proxy_type": proxy_type, "local_port": local_port, "remote_port": port})
         except Exception:
             continue

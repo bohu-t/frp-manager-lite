@@ -2755,7 +2755,7 @@ async function loadNewNode(){
     show(err.message, true);
     return;
   }
-  window.__nnData = { nodes, plans };
+  window.__nnData = { nodes, plans, nodeProtocols: Object.fromEntries(nodes.map(n => [String(n.id), n.protocols || ['tcp','udp']])) };
   if(nnState.region && !nodes.some(n => (n.region || '默认地区') === nnState.region)) nnState = { region:'', nodeId:0, planId:0, ports:[], tunnels:[] };
   renderNewNode();
 }
@@ -2923,7 +2923,7 @@ function renderNewNode(){
     const opts = portPool.map(pt => `<option value="${pt}" ${Number(t.remote_port) === Number(pt) ? 'selected' : ''}${used.has(pt) && Number(t.remote_port) !== Number(pt) ? ' disabled' : ''}>${pt}</option>`).join('');
     return `<div class="nn-tunnel-row">
       <label class="nn-field"><span>隧道名称</span><input value="${esc(t.name || '')}" maxlength="40" oninput="nnTunnelSet(${i},'name',this.value)"></label>
-      <label class="nn-field"><span>协议</span><select onchange="nnTunnelSet(${i},'proxy_type',this.value)"><option value="tcp"${t.proxy_type === 'tcp' ? ' selected' : ''}>TCP</option><option value="udp"${t.proxy_type === 'udp' ? ' selected' : ''}>UDP</option></select></label>
+      <label class="nn-field"><span>协议</span><select onchange="nnTunnelSet(${i},'proxy_type',this.value)">${(nnAllowedProtocols() || ['tcp','udp']).map(pt => `<option value="${pt}"${t.proxy_type === pt ? ' selected' : ''}>${pt.toUpperCase()}</option>`).join('')}</select></label>
       <label class="nn-field"><span>本地地址</span><input value="${esc(t.local_ip || '127.0.0.1')}" maxlength="60" placeholder="127.0.0.1" oninput="nnTunnelSet(${i},'local_ip',this.value)"></label>
       <label class="nn-field"><span>本地端口</span><input type="number" min="1" max="65535" value="${Number(t.local_port || 0)}" oninput="nnTunnelSet(${i},'local_port',this.value)"></label>
       <label class="nn-field"><span>公网端口</span><select onchange="nnTunnelSet(${i},'remote_port',this.value)">${opts || '<option value="0">暂无可用端口</option>'}</select></label>
@@ -3058,7 +3058,8 @@ async function nnPickPlan(id){
   nnState.planId = Number(id);
   const plan = ((window.__nnData || {}).plans || []).find(p => Number(p.id) === Number(id)) || {};
   const maxPorts = Math.max(1, Math.min(20, Number(plan.max_ports || 1)));
-  nnState.tunnels = [{ name: '', proxy_type: 'tcp', local_ip: '127.0.0.1', local_port: 8080, remote_port: 0 }];
+  const allowed0 = nnAllowedProtocols() || ['tcp','udp'];
+  nnState.tunnels = [{ name: '', proxy_type: allowed0.includes('tcp') ? 'tcp' : (allowed0[0] || 'tcp'), local_ip: '127.0.0.1', local_port: 8080, remote_port: 0 }];
   nnState.ports = [];
   renderNewNode();
   try{
@@ -3069,6 +3070,13 @@ async function nnPickPlan(id){
   renderNewNode();
 }
 
+function nnAllowedProtocols(){
+  const nodeId = String(Number(nnState.nodeId || 0));
+  const map = (window.__nnData || {}).nodeProtocols || {};
+  const list = map[nodeId] || map['0'];
+  if(Array.isArray(list) && list.length) return list;
+  return ['tcp','udp'];
+}
 function nnTunnelSet(i, key, value){
   const t = (nnState.tunnels || [])[i];
   if(!t) return;
@@ -3081,7 +3089,7 @@ function nnTunnelAdd(){
   if((nnState.tunnels || []).length >= Math.min(maxPorts, (nnState.ports || []).length || maxPorts)) return;
   const used = new Set(nnState.tunnels.map(t => Number(t.remote_port || 0)));
   const free = (nnState.ports || []).find(pt => !used.has(Number(pt))) || 0;
-  nnState.tunnels.push({ name: '', proxy_type: 'tcp', local_port: 8080 + nnState.tunnels.length, remote_port: free });
+  nnState.tunnels.push({ name: '', proxy_type: (nnAllowedProtocols() || ['tcp','udp']).includes('tcp') ? 'tcp' : (nnAllowedProtocols()[0] || 'tcp'), local_port: 8080 + nnState.tunnels.length, remote_port: free });
   renderNewNode();
 }
 
