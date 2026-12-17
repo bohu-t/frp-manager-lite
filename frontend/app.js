@@ -4508,6 +4508,7 @@ async function loadAdmin(section=currentAdminSection){
       <div><label>端口结束</label><input name="port_end" type="number" value="20199" min="1" max="65535"></div>
       <div><label>vhost HTTP 端口</label><input name="vhost_http_port" type="number" min="0" max="65535" placeholder="可选"><span class="muted small">开放 http/tcpmux 协议时填写</span></div>
       <div><label>vhost HTTPS 端口</label><input name="vhost_https_port" type="number" min="0" max="65535" placeholder="可选"><span class="muted small">开放 https 协议时填写</span></div>
+      <div><label>开放协议</label><div class="proto-checks" id="nodeFormProtoChecks">${NODE_PROTOCOLS.map(p => `<label class="proto-check"><input type="checkbox" name="proto" value="${p}"${['tcp','udp'].includes(p) ? ' checked' : ''}><span>${p}</span></label>`).join('')}</div><span class="muted small">用户在该节点只能创建已勾选协议的隧道</span></div>
       <div><label>frp 版本</label><select name="frp_channel" id="nodeFrpChannel"><option value="stable">稳定版（推荐）</option><option value="latest">最新版</option><option value="custom">自定义版本</option></select></div>
       <div class="hidden" id="nodeFrpVersionWrap"><label>自定义 frp 版本</label><input name="frp_version" placeholder="例如 0.66.0"></div>
       <div><label>备注</label><input name="note" placeholder="线路/机房说明"></div>
@@ -5112,6 +5113,10 @@ function genNodeDeployScript(){
   if((vhttp && portStartNum <= vhttp && vhttp <= portEndNum) || (vhttps && portStartNum <= vhttps && vhttps <= portEndNum)){
     show('vhost 端口不能落在用户端口池范围内', true); return;
   }
+  const protos = Array.from(form.querySelectorAll('input[name="proto"]:checked')).map(cb => cb.value).filter(p => NODE_PROTOCOLS.includes(p));
+  if(!protos.length){ show('至少开放一种协议', true); return; }
+  if((protos.includes('http') || protos.includes('tcpmux')) && !vhttp){ show('开放 http/tcpmux 需先填写 vhost HTTP 端口（frps vhostHTTPPort）', true); return; }
+  if(protos.includes('https') && !vhttps){ show('开放 https 需先填写 vhost HTTPS 端口（frps vhostHTTPSPort）', true); return; }
   if(!name || !region || !addr || !token || !portStart || !portEnd){
     show('请先填写：地区、节点名、frps 域名/地址、frps token、端口范围', true); return;
   }
@@ -5132,6 +5137,7 @@ function genNodeDeployScript(){
     `BANDWIDTH_MBPS=${shellQuote(String(fd.get('bandwidth_mbps') || '0').trim() || '0')}`,
     `NOTE=${shellQuote(String(fd.get('note') || '').trim())}`,
   ];
+  env.push(`PROTOCOLS=${shellQuote(JSON.stringify(protos))}`);
   if(vhttp) env.push(`VHOST_HTTP_PORT=${shellQuote(String(vhttp))}`);
   if(vhttps) env.push(`VHOST_HTTPS_PORT=${shellQuote(String(vhttps))}`);
   if(channel === 'latest') env.push('FRP_CHANNEL=latest');

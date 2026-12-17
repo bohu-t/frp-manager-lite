@@ -278,10 +278,14 @@ if [[ -n "$VHOST_HTTPS_PORT" && "$PORT_START" -le "$VHOST_HTTPS_PORT" && "$VHOST
   err "vhost HTTPS 端口落在用户端口池 ${PORT_START}-${PORT_END} 内，会被分配给用户"
 fi
 
-PROTOCOLS='["tcp","udp"'
-if [[ -n "$VHOST_HTTP_PORT" ]]; then PROTOCOLS="$PROTOCOLS,\"http\",\"tcpmux\""; fi
-if [[ -n "$VHOST_HTTPS_PORT" ]]; then PROTOCOLS="$PROTOCOLS,\"https\""; fi
-PROTOCOLS="$PROTOCOLS]"
+if [[ -n "${PROTOCOLS:-}" ]]; then
+  : # 面板新增节点表单已勾选协议，直接沿用
+else
+  PROTOCOLS='["tcp","udp"'
+  if [[ -n "$VHOST_HTTP_PORT" ]]; then PROTOCOLS="$PROTOCOLS,\"http\",\"tcpmux\""; fi
+  if [[ -n "$VHOST_HTTPS_PORT" ]]; then PROTOCOLS="$PROTOCOLS,\"https\""; fi
+  PROTOCOLS="$PROTOCOLS]"
+fi
 echo -e "  → 开放协议：${PROTOCOLS}"
 
 # ── dashboard 凭据 ───────────────────────────────────────────
