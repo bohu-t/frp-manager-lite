@@ -1160,7 +1160,7 @@ html[data-theme="dark"] .app-shell.is-settings{background:var(--page-bg);color:v
 /* ---- top header ---- */
 .app-shell.is-settings .workspace-main{background:var(--page-bg)}
 html[data-theme="dark"] .app-shell.is-settings .workspace-main{background:var(--page-bg)}
-.app-shell.is-settings .settings-topbar{height:auto;min-height:64px;padding:16px 24px;background:var(--card-bg);border-bottom:1px solid var(--border);box-shadow:none;align-items:center}
+.app-shell.is-settings .settings-topbar{height:auto;min-height:64px;padding:14px 24px;background:var(--card-bg);border-bottom:1px solid var(--border);box-shadow:none;align-items:center}
 html[data-theme="dark"] .app-shell.is-settings .settings-topbar{background:var(--card-bg);border-color:var(--border)}
 .settings-head{display:flex;align-items:center;gap:12px;min-width:0}
 .settings-head-icon .st-icon{width:40px;height:40px;border-radius:11px;background:var(--purple-bg);color:var(--purple)}
@@ -1275,7 +1275,6 @@ html[data-theme="dark"] .app-shell.is-settings .workspace-main input,html[data-t
 @media(min-width:761px){
   .app-shell.is-settings .app-sidebar{width:232px;padding:0 14px 14px}
   .app-shell.is-settings .workspace-main{margin-left:232px;padding:0 24px 40px}
-  .app-shell.is-settings .workspace-topbar.settings-topbar{margin:0 -24px 22px}
 }
 @media(max-width:1200px){
   .app-shell.is-settings .admin-settings-grid{grid-template-columns:1fr}
@@ -1297,7 +1296,7 @@ html[data-theme="dark"] .app-shell.is-settings .workspace-main input,html[data-t
 @media(max-width:760px){
   .app-shell.is-settings .app-sidebar{background:var(--sidebar-bg);border-bottom:1px solid var(--border)}
   .app-shell.is-settings .workspace-main{padding:0 14px 28px}
-  .app-shell.is-settings .workspace-topbar.settings-topbar{margin:0 -14px 16px;padding:14px;flex-direction:column;align-items:flex-start;gap:12px}
+  .app-shell.is-settings .workspace-topbar.settings-topbar{flex-direction:column;align-items:flex-start;gap:12px}
   .app-shell.is-settings .settings-head-actions{width:100%;justify-content:space-between}
   .app-shell.is-settings .card{padding:16px}
   .app-shell.is-settings .notify-row{grid-template-columns:1fr}
