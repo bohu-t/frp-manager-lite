@@ -79,3 +79,11 @@ test("protoListText marks pending protocols distinctly", () => {
   assert.equal(protoListText(["tcp"], null), "tcp");
   assert.equal(protoListText(undefined, undefined), "tcp/udp");
 });
+
+test('new instance order carries protocol-specific fields and hides unrelated port', () => {
+  const source = readFileSync(new URL('../frontend/app.js', import.meta.url), 'utf8');
+  assert.match(source, /custom_domains:String\(t\.custom_domains \|\| ''\)/);
+  assert.match(source, /secret_key:String\(t\.secret_key \|\| ''\)/);
+  assert.match(source, /const domain = \["http","https","tcpmux"\]/);
+  assert.match(source, /!domain && !secret \? `<label class="nn-field"><span>公网端口/);
+});
