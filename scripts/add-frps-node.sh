@@ -4,8 +4,8 @@ set -Eeuo pipefail
 # frp-manager-lite 一键添加 frps 节点（小白友好版）
 # 在新的 VPS 上运行，全中文交互，零脑力。
 #
-# 直接用 curl 下载运行即可：
-#   curl -fsSL https://raw.githubusercontent.com/.../add-frps-node.sh | bash
+# 在新节点机器上通过已部署的面板获取并运行：
+#   bash <(curl -fsSL https://你的面板地址/add-frps-node.sh)
 #
 # 高级用户也可用环境变量跳过交互：
 #   PANEL_URL=... SETUP_KEY=... NODE_NAME=hk-01 bash add-frps-node.sh

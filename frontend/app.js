@@ -1669,7 +1669,7 @@ function buildHostWizardScript(h){
     `NOTE=${shellQuote(h.note || '')}`,
     'FRP_CHANNEL=stable'
   ];
-  return `${env.join(' ')} bash <(curl -fsSL ${NODE_INSTALL_SCRIPT_URL})`;
+  return `${env.join(' ')} bash <(curl -fsSL ${location.origin}${NODE_INSTALL_SCRIPT_URL})`;
 }
 
 function copyHostWizardScript(){
@@ -4395,7 +4395,6 @@ async function loadAdmin(section=currentAdminSection){
       <div><label>带宽（Mbps）</label><input name="bandwidth_mbps" type="number" value="0" min="0" step="1"><span class="muted small">0 表示不限</span></div>
       <div><label>月流量上限（GB）</label><input name="monthly_traffic_gb" type="number" value="0" min="0" step="0.1"><span class="muted small">0 表示不限；用完后该节点停止服务</span></div>
       <div><label>服务器到期时间</label><input name="expires_at" type="date"><span class="muted small">留空表示不限期</span></div>
-      <div><label>frps 版本</label><input name="frps_version" placeholder="例如 0.66.0"><span class="muted small">可留空</span></div>
       <div><label>端口起始</label><input name="port_start" type="number" value="20000" min="1" max="65535"></div>
       <div><label>端口结束</label><input name="port_end" type="number" value="20199" min="1" max="65535"></div>
       <div><label>frp 版本</label><select name="frp_channel" id="nodeFrpChannel"><option value="stable">稳定版（推荐）</option><option value="latest">最新版</option><option value="custom">自定义版本</option></select></div>
@@ -4403,7 +4402,7 @@ async function loadAdmin(section=currentAdminSection){
       <div><label>备注</label><input name="note" placeholder="线路/机房说明"></div>
       <div class="form-actions" style="grid-column:1/-1"><button>创建节点</button></div>
     </form>
-    <div id="nodeDeployScriptBox" class="deploy-script-item hidden" style="margin-top:14px"><div class="label">一键部署脚本（复制到新节点机器上执行）</div><div class="copy-line"><code class="token deploy-token" id="nodeDeployScriptCmd"></code><button type="button" class="secondary" onclick="copyNodeDeployScript()">复制命令</button></div><p class="muted small">脚本从公开仓库拉取，不依赖本面板；执行时会把该节点注册到当前面板（地址、密钥与节点信息已按上方表单预填）。</p></div></section>
+    <div id="nodeDeployScriptBox" class="deploy-script-item hidden" style="margin-top:14px"><div class="label">一键部署脚本（复制到新节点机器上执行）</div><div class="copy-line"><code class="token deploy-token" id="nodeDeployScriptCmd"></code><button type="button" class="secondary" onclick="copyNodeDeployScript()">复制命令</button></div><p class="muted small">在新节点机器上执行；脚本由当前面板提供，接入参数已预填。</p></div></section>
     <section class="card" id="nodes"><div class="section-title"><h2>${stIcon('node')}节点列表</h2><p>启用节点优先，剩余端口多的排前面</p></div><table><thead><tr><th>序号</th><th>地区</th><th>节点</th><th>归属</th><th>frps</th><th>版本</th><th>端口池</th><th>剩余</th><th>状态</th><th>月流量</th><th>备注</th><th>操作</th></tr></thead><tbody>${nodeRows}</tbody></table>${paginationHtml('nodes', nodesPage, (data.nodes || []).length, ADMIN_PAGE_SIZE)}</section>`;
   const plansList = data.plans || [];
   const orderList = data.orders || [];
@@ -4922,8 +4921,8 @@ function editNode(n){
 async function nodeToggle(id){ await api('/api/admin/nodes/toggle', {method:'POST', body:{id}}).then(loadAdmin).catch(e=>show(e.message,true)); }
 async function nodeDelete(id){ if(await appConfirm('删除节点会删除空端口池；节点下有用户/隧道时会被拒绝。确定？', {title:'删除节点', okText:'删除', danger:true})) await api('/api/admin/nodes/delete', {method:'POST', body:{id}}).then(loadAdmin).catch(e=>show(e.message,true)); }
 
-// 一键添加节点脚本（公开仓库版，不依赖本面板）
-const NODE_INSTALL_SCRIPT_URL = 'https://raw.githubusercontent.com/bohu-t/lite-install/main/add-frps-node.sh';
+// 节点安装脚本随面板镜像提供，命令从当前面板获取
+const NODE_INSTALL_SCRIPT_URL = '/add-frps-node.sh';
 function shellQuote(v){ return `'${String(v).replace(/'/g, `'\\''`)}'`; }
 function genRandomToken(len){
   const n = Math.max(8, Number(len) || 32);
@@ -4971,7 +4970,7 @@ function genNodeDeployScript(){
     if(!customVer){ show('请填写自定义 frp 版本号', true); return; }
     env.push(`FRP_VERSION=${shellQuote(customVer)}`);
   } else env.push('FRP_CHANNEL=stable');
-  const cmd = `${env.join(' ')} bash <(curl -fsSL ${NODE_INSTALL_SCRIPT_URL})`;
+  const cmd = `${env.join(' ')} bash <(curl -fsSL ${location.origin}${NODE_INSTALL_SCRIPT_URL})`;
   const box = document.querySelector('#nodeDeployScriptBox');
   const codeEl = document.querySelector('#nodeDeployScriptCmd');
   if(codeEl) codeEl.textContent = cmd;
