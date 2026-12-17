@@ -873,7 +873,7 @@ function appSidebarHtml(kind='dashboard'){
     <div class="sidebar-section-label">工作空间</div>${layoutItems.map(x => x === '__tickets__' ? ticketsBlock : (x === '__finance__' ? financeBlock : linkHtml(x, false))).join('')}
     ${''}
     <div class="sidebar-spacer"></div>
-    <div class="sidebar-service-status"><span class="sidebar-service-dot"></span><span class="sidebar-service-copy">${sidebarServiceCopyHtml()}</span></div>
+    ${isAdmin ? `<div class="sidebar-service-status"><span class="sidebar-service-dot"></span><span class="sidebar-service-copy">${sidebarServiceCopyHtml()}</span></div>` : ''}
     <div class="sidebar-user-wrap">
       <div class="sidebar-user-card" onclick="toggleUserMenu(event)" role="button" tabindex="0" aria-label="账号菜单">
         <span class="sidebar-user-avatar">${avatarSvg(username, currentUser?.role, 32)}</span>
