@@ -35,7 +35,7 @@ import urllib.parse
 import threading
 
 APP_NAME = "frp-manager-lite"
-APP_VERSION = os.getenv("FML_PANEL_VERSION", "2.1.28")  # 面板版本，不是 frp 版本
+APP_VERSION = os.getenv("FML_PANEL_VERSION", "2.1.29")  # 面板版本，不是 frp 版本
 SERVER_START_TS = time.time()  # 进程启动时间，用于计算面板运行时间
 FRP_CLIENT_VERSION = os.getenv("FRP_CLIENT_VERSION", os.getenv("FRP_VERSION", "0.66.0"))
 BASE_DIR = Path(__file__).resolve().parent
@@ -71,6 +71,11 @@ REMOTE_PORT_PROXY_TYPES = {"tcp", "udp"}
 DOMAIN_PROXY_TYPES = {"http", "https", "tcpmux"}
 SECRET_KEY_PROXY_TYPES = {"stcp", "xtcp"}
 PROXY_TYPE_ORDER = ["tcp", "udp", "http", "https", "stcp", "xtcp", "tcpmux"]
+# 节点级协议白名单：管理员在节点编辑页按节点勾选；默认 tcp/udp。
+NODE_PROTOCOL_CHOICES = PROXY_TYPE_ORDER
+NODE_DEFAULT_PROTOCOLS = ["tcp", "udp"]
+# 这些协议依赖 frps 侧 vhost 监听端口，勾选前必须先在节点上配置对应端口。
+NODE_PROTOCOL_VHOST_PORTS = {"http": "vhost_http_port", "tcpmux": "vhost_http_port", "https": "vhost_https_port"}
 SOFTWARE_LICENSE_SECRET = os.getenv("FML_SOFTWARE_LICENSE_SECRET", "")
 SOFTWARE_LICENSE_SERVER_URL = os.getenv("FML_LICENSE_SERVER_URL", "https://jgw.224130.xyz/lca").strip()
 SOFTWARE_LICENSE_FILE = Path(os.getenv("FML_LICENSE_FILE", DB_PATH.parent / "software-license.json"))
@@ -1698,6 +1703,104 @@ def node_month_traffic(conn: sqlite3.Connection, node_id: int) -> int:
     return int(row[0] or 0) if row else 0
 
 
+class NodeProtocolNotAllowed(ValueError):
+    """代理协议不在节点白名单内。"""
+
+    def __init__(self, proxy_type: str) -> None:
+        super().__init__(f"该节点未开放 {proxy_type.upper()} 协议")
+        self.proxy_type = proxy_type
+
+
+def node_protocols_of(row: sqlite3.Row | dict[str, Any]) -> list[str]:
+    """读取节点协议白名单；空/非法值回退 tcp/udp（含未迁移的旧节点）。"""
+    raw = row_val(row, "protocols", "") or ""
+    if isinstance(raw, (list, tuple)):
+        items = [str(x).strip().lower() for x in raw]
+    else:
+        try:
+            parsed = json.loads(str(raw)) if str(raw).strip() else []
+            items = [str(x).strip().lower() for x in parsed] if isinstance(parsed, list) else []
+        except (ValueError, TypeError):
+            items = []
+    chosen = [p for p in NODE_PROTOCOL_CHOICES if p in items]
+    return chosen or list(NODE_DEFAULT_PROTOCOLS)
+
+
+def normalize_node_protocols(raw: Any, vhost_http_port: int, vhost_https_port: int) -> list[str]:
+    """校验并归一化管理员提交的节点协议白名单。"""
+    if isinstance(raw, (list, tuple, set)):
+        items = [str(x).strip().lower() for x in raw]
+    elif isinstance(raw, str):
+        items = [x.strip().lower() for x in raw.replace(";", ",").replace(",", " ").split()]
+    else:
+        items = []
+    chosen = [p for p in NODE_PROTOCOL_CHOICES if p in items]
+    if not chosen:
+        raise ValueError("至少开放一种协议（tcp/udp/http/https/stcp/xtcp/tcpmux）")
+    for proto, port_field in NODE_PROTOCOL_VHOST_PORTS.items():
+        if proto in chosen:
+            port = vhost_https_port if port_field == "vhost_https_port" else vhost_http_port
+            label = "HTTPS" if port_field == "vhost_https_port" else "HTTP"
+            if not (1 <= int(port or 0) <= 65535):
+                raise ValueError(f"{proto.upper()} 协议需要先配置 frps vhost {label} 监听端口")
+    return chosen
+
+
+def validate_node_vhost_ports(server_port: int, port_start: int, port_end: int, vhost_http_port: int, vhost_https_port: int) -> None:
+    for name, port in (("HTTP", vhost_http_port), ("HTTPS", vhost_https_port)):
+        if port and not (1 <= int(port) <= 65535):
+            raise ValueError(f"frps vhost {name} 端口不合法")
+    if vhost_http_port and vhost_http_port == server_port:
+        raise ValueError("vhost HTTP 端口不能与 frps bindPort 相同")
+    if vhost_https_port and vhost_https_port == server_port:
+        raise ValueError("vhost HTTPS 端口不能与 frps bindPort 相同")
+    if vhost_http_port and vhost_https_port and vhost_http_port == vhost_https_port:
+        raise ValueError("vhost HTTP 与 HTTPS 端口不能相同")
+    for name, port in (("HTTP", vhost_http_port), ("HTTPS", vhost_https_port)):
+        if port and port_start <= port <= port_end:
+            raise ValueError(f"vhost {name} 端口不能落在用户端口池 {port_start}-{port_end} 内")
+
+
+def ensure_node_protocol_allowed(conn: sqlite3.Connection, node_id: int, proxy_type: str) -> None:
+    """节点级协议白名单强制校验：创建/改协议都必须在节点白名单内。"""
+    row = conn.execute("SELECT protocols FROM nodes WHERE id=?", (node_id,)).fetchone()
+    if not row:
+        return
+    if proxy_type not in node_protocols_of(row):
+        raise NodeProtocolNotAllowed(proxy_type)
+
+
+def node_protocols_in_use(conn: sqlite3.Connection, node_id: int) -> set[str]:
+    return {str(r["proxy_type"]).lower() for r in conn.execute("SELECT DISTINCT proxy_type FROM tunnels WHERE node_id=?", (node_id,))}
+
+
+def check_node_vhost_ports(node: dict[str, Any]) -> dict[str, Any]:
+    """实际探测 vhost 监听端口是否可连；探测失败不代表阻断启用，但绝不假装已就绪。"""
+    host = split_node_host(str(node.get("server_addr", "")))
+    result: dict[str, Any] = {}
+    for key, port in (("vhost_http_port", int(node.get("vhost_http_port") or 0)), ("vhost_https_port", int(node.get("vhost_https_port") or 0))):
+        if not (1 <= port <= 65535):
+            continue
+        if not host:
+            result[f"{key}_ok"] = False
+            result[f"{key}_message"] = "节点地址无效，无法探测"
+            continue
+        try:
+            with socket.create_connection((host, port), timeout=NODE_CHECK_TIMEOUT):
+                result[f"{key}_ok"] = True
+                result[f"{key}_message"] = "端口可连接"
+        except Exception as e:
+            if isinstance(e, (TimeoutError, socket.timeout)):
+                msg = "连接超时"
+            elif isinstance(e, ConnectionRefusedError):
+                msg = "端口未监听（frps 未开 vhost 或未重启）"
+            else:
+                msg = f"不可达（{e.__class__.__name__}）"
+            result[f"{key}_ok"] = False
+            result[f"{key}_message"] = msg
+    return result
+
+
 def node_traffic_exceeded(conn: sqlite3.Connection, node_id: int) -> bool:
     row = conn.execute("SELECT monthly_traffic_bytes FROM nodes WHERE id=?", (node_id,)).fetchone()
     limit = int(row["monthly_traffic_bytes"] or 0) if row else 0
@@ -1730,6 +1833,9 @@ def node_public(row: sqlite3.Row) -> dict[str, Any]:
         "owner_id": int(row_val(row, "owner_id", 0) or 0),
         "owner_name": row_val(row, "owner_name", "") or "",
         "self_operated": int(row_val(row, "owner_id", 0) or 0) == 0,
+        "protocols": node_protocols_of(row),
+        "vhost_http_port": int(row_val(row, "vhost_http_port", 0) or 0),
+        "vhost_https_port": int(row_val(row, "vhost_https_port", 0) or 0),
     }
 
 
@@ -1768,6 +1874,20 @@ def ensure_default_node(conn: sqlite3.Connection) -> int | None:
         conn.execute("ALTER TABLE nodes ADD COLUMN plan_name TEXT NOT NULL DEFAULT ''")
     if "price_per_gb" not in cols:
         conn.execute("ALTER TABLE nodes ADD COLUMN price_per_gb REAL NOT NULL DEFAULT 0")
+    if "protocols" not in cols:
+        conn.execute("ALTER TABLE nodes ADD COLUMN protocols TEXT NOT NULL DEFAULT ''")
+    if "vhost_http_port" not in cols:
+        conn.execute("ALTER TABLE nodes ADD COLUMN vhost_http_port INTEGER NOT NULL DEFAULT 0")
+    if "vhost_https_port" not in cols:
+        conn.execute("ALTER TABLE nodes ADD COLUMN vhost_https_port INTEGER NOT NULL DEFAULT 0")
+    # 旧节点迁移：默认只开放 tcp/udp；已有非 tcp/udp 隧道的节点把在用协议并入白名单。
+    # 只对空值（未迁移过）写入，幂等且不会静默降权存量节点。
+    if conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='tunnels'").fetchone():
+        for r in conn.execute("SELECT id FROM nodes WHERE protocols IS NULL OR protocols=''").fetchall():
+            nid = int(r["id"])
+            used = node_protocols_in_use(conn, nid)
+            merged = [p for p in NODE_PROTOCOL_CHOICES if p in used or p in NODE_DEFAULT_PROTOCOLS]
+            conn.execute("UPDATE nodes SET protocols=? WHERE id=?", (json.dumps(merged), nid))
     # Do not provision a node automatically. Existing nodes are left untouched;
     # a fresh installation starts empty and the administrator creates nodes in UI.
     row = conn.execute("SELECT id FROM nodes ORDER BY id LIMIT 1").fetchone()
@@ -4438,9 +4558,14 @@ fi
 
 
 def frps_example_config(node: sqlite3.Row) -> str:
+    vhost_lines = "".join(
+        f"{'vhostHTTPPort' if key == 'vhost_http_port' else 'vhostHTTPSPort'} = {int(row_val(node, key, 0) or 0)}\n"
+        for key in ("vhost_http_port", "vhost_https_port") if int(row_val(node, key, 0) or 0)
+    )
     return f'''# frps.example.toml for {node["region"]} / {node["name"]}
 # frp 0.66+ 配置模板
 bindPort = {node["server_port"]}
+{vhost_lines}
 
 auth.method = "token"
 auth.token = "{node["auth_token"]}"
@@ -6543,6 +6668,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("frps dashboard 端口不合法")
             if port_end - port_start > 20000:
                 raise ValueError("单节点端口池不要超过 20000 个")
+            vhost_http_port = int(data.get("vhost_http_port", 0) or 0)
+            vhost_https_port = int(data.get("vhost_https_port", 0) or 0)
+            validate_node_vhost_ports(server_port, port_start, port_end, vhost_http_port, vhost_https_port)
+            protocols_raw = data.get("protocols")
+            chosen = normalize_node_protocols(protocols_raw, vhost_http_port, vhost_https_port) if protocols_raw is not None else list(NODE_DEFAULT_PROTOCOLS)
             reused = False
             with db() as conn:
                 existing = conn.execute("SELECT * FROM nodes WHERE name=?", (name,)).fetchone()
@@ -6552,15 +6682,26 @@ class Handler(BaseHTTPRequestHandler):
                         return
                     # 幂等重跑：同名 + token 一致 → 同一节点重新部署，复用 node_id，更新配置
                     node_id = int(existing["id"])
+                    if protocols_raw is not None or "vhost_http_port" in data or "vhost_https_port" in data:
+                        # 重跑脚本不砍掉存量隧道在用的协议，避免重复部署静默降权；
+                        # 未传的字段沿用节点现值，只有脚本显式传入才覆盖。
+                        base = normalize_node_protocols(protocols_raw, vhost_http_port, vhost_https_port) if protocols_raw is not None else node_protocols_of(existing)
+                        chosen = [p for p in NODE_PROTOCOL_CHOICES if p in base or p in node_protocols_in_use(conn, node_id)]
+                        vhost_http_port = int(data.get("vhost_http_port", existing["vhost_http_port"] or 0) or 0) if "vhost_http_port" in data else int(existing["vhost_http_port"] or 0)
+                        vhost_https_port = int(data.get("vhost_https_port", existing["vhost_https_port"] or 0) or 0) if "vhost_https_port" in data else int(existing["vhost_https_port"] or 0)
+                    else:
+                        chosen = node_protocols_of(existing)
+                        vhost_http_port = int(existing["vhost_http_port"] or 0)
+                        vhost_https_port = int(existing["vhost_https_port"] or 0)
                     conn.execute(
-                        "UPDATE nodes SET region=?, server_addr=?, server_port=?, port_start=?, port_end=?, web_port=?, dashboard_url=?, dashboard_user=?, dashboard_password=?, bandwidth_mbps=?, note=?, active=1 WHERE id=?",
-                        (region, server_addr, server_port, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, note, node_id),
+                        "UPDATE nodes SET region=?, server_addr=?, server_port=?, port_start=?, port_end=?, web_port=?, dashboard_url=?, dashboard_user=?, dashboard_password=?, bandwidth_mbps=?, note=?, active=1, protocols=?, vhost_http_port=?, vhost_https_port=? WHERE id=?",
+                        (region, server_addr, server_port, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, note, json.dumps(chosen), vhost_http_port, vhost_https_port, node_id),
                     )
                     reused = True
                 else:
                     cur = conn.execute(
-                        "INSERT INTO nodes(region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, note, active, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, note, 1, now()),
+                        "INSERT INTO nodes(region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, note, active, created_at, protocols, vhost_http_port, vhost_https_port) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, note, 1, now(), json.dumps(chosen), vhost_http_port, vhost_https_port),
                     )
                     node_id = cur.lastrowid
                 # 端口池（新建或补建）
@@ -6708,10 +6849,13 @@ class Handler(BaseHTTPRequestHandler):
                 node = conn.execute("SELECT * FROM nodes WHERE id=?", (target["node_id"],)).fetchone()
                 if not node:
                     raise ValueError("用户所属节点不存在")
+                node_allowed = node_protocols_of(node)
                 reserved_ports: set[int] = set()
                 for item in parsed:
                     remote_port = int(item["remote_port"] or 0)
                     proxy_type = str(item["proxy_type"])
+                    if proxy_type not in node_allowed:
+                        raise NodeProtocolNotAllowed(proxy_type)
                     if proxy_type in REMOTE_PORT_PROXY_TYPES:
                         if remote_port:
                             if remote_port in reserved_ports:
@@ -6749,6 +6893,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": True, "message": f"已创建 {len(created)} 个隧道并生成 frpc 配置和部署脚本", "created": created, "filename": f"frpc-{target['username']}.toml", "config": cfg, "script_filename": f"deploy-frpc-{target['username']}.sh", "deploy_script": script})
         except sqlite3.IntegrityError:
             self.send_json({"ok": False, "error": "隧道名称或公网端口已被使用"}, 400)
+        except NodeProtocolNotAllowed as e:
+            audit("tunnel_rejected_protocol", admin, None, None, e.proxy_type, "管理员代建被节点协议白名单拦截")
+            self.send_json({"ok": False, "error": str(e)}, 400)
         except Exception as e:
             self.send_json({"ok": False, "error": str(e)}, 400)
 
@@ -7030,12 +7177,16 @@ class Handler(BaseHTTPRequestHandler):
                             "SELECT port FROM user_plan_ports WHERE user_plan_id=? AND release_at=0 ORDER BY port", (r["id"],)).fetchall()],
                     })
             node_payload = node_public(node) if node else None
+            # 节点协议白名单下发给前端：allowed_proxy_types 以账号所在节点为准，
+            # node_protocols 给到全部节点（实例选不同节点时表单选项跟随节点）。
+            with db() as conn:
+                node_protocol_map = {str(int(r["id"])): node_protocols_of(r) for r in conn.execute("SELECT id, protocols FROM nodes")}
             if node_payload:
                 # 用节点健康快照（后台定时采集），避免每次打开概览都实时探测。
                 health = node_health_lookup(node_payload)
                 node_payload.update(health if health is not None else check_node_auth_port(node_payload))
                 node_payload["latency_ms"] = node_payload.get("auth_latency_ms")
-            self.send_json({"ok": True, "version": APP_VERSION, "uptime_seconds": int(time.time() - SERVER_START_TS), "latest_version": panel_latest_version(), "update_link": PANEL_UPDATE_LINK, "user": public_user(user), "software_license": sw_license, "node": node_payload, "ports": ports_display, "port_stats": port_stats, "tunnels": tunnel_rows, "my_plans": my_plans, "payment": payment_public(payment_config(conn)), "frps_user_dashboard": user_dashboard, "allowed_proxy_types": PROXY_TYPE_ORDER, "frps": {"addr": node["server_addr"] if node else FRP_SERVER_ADDR, "port": node["server_port"] if node else FRP_SERVER_PORT}})
+            self.send_json({"ok": True, "version": APP_VERSION, "uptime_seconds": int(time.time() - SERVER_START_TS), "latest_version": panel_latest_version(), "update_link": PANEL_UPDATE_LINK, "user": public_user(user), "software_license": sw_license, "node": node_payload, "ports": ports_display, "port_stats": port_stats, "tunnels": tunnel_rows, "my_plans": my_plans, "payment": payment_public(payment_config(conn)), "frps_user_dashboard": user_dashboard, "allowed_proxy_types": node_protocols_of(node) if node else list(PROXY_TYPE_ORDER), "node_protocols": node_protocol_map, "frps": {"addr": node["server_addr"] if node else FRP_SERVER_ADDR, "port": node["server_port"] if node else FRP_SERVER_PORT}})
             return
         if path == "/api/user/provider/plans":
             with db() as conn:
@@ -7644,6 +7795,9 @@ class Handler(BaseHTTPRequestHandler):
                     "created_at": n.get("created_at", 0),
                     "port_count": n.get("port_count", 0),
                     "free_count": n.get("free_count", 0),
+                    "protocols": n.get("protocols", []),
+                    "vhost_http_port": int(n.get("vhost_http_port", 0) or 0),
+                    "vhost_https_port": int(n.get("vhost_https_port", 0) or 0),
                 }
                 for n in nodes
             ])
@@ -8616,6 +8770,7 @@ class Handler(BaseHTTPRequestHandler):
                 node_row = conn.execute("SELECT id, active FROM nodes WHERE id=?", (node_id,)).fetchone()
                 if not node_row or not int(node_row["active"] or 0):
                     raise ValueError("实例所在节点不存在或已停用")
+                ensure_node_protocol_allowed(conn, node_id, proxy_type)
                 if plan_id:
                     ok_plan = conn.execute(
                         "SELECT 1 FROM user_plans WHERE id=? AND user_id=? AND node_id=? AND status='active'",
@@ -8673,6 +8828,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": True})
         except sqlite3.IntegrityError:
             self.send_json({"ok": False, "error": "隧道名称或公网端口已被使用"}, 400)
+        except NodeProtocolNotAllowed as e:
+            audit("tunnel_rejected_protocol", user, node_id, remote_port, e.proxy_type, "节点协议白名单拦截")
+            self.send_json({"ok": False, "error": str(e)}, 400)
         except Exception as e:
             self.send_json({"ok": False, "error": str(e)}, 400)
 
@@ -8709,6 +8867,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"ok": False, "error": "隧道不存在"}, 404)
                     return
                 node_id = int(t["node_id"])
+                # 存量协议被节点降权后不强行砍掉：协议不变时可继续编辑其他字段；
+                # 一旦切换协议，新协议必须在该节点白名单内。
+                if proxy_type != str(t["proxy_type"] or ""):
+                    ensure_node_protocol_allowed(conn, node_id, proxy_type)
                 if proxy_type in SECRET_KEY_PROXY_TYPES and not secret_key:
                     secret_key = t["secret_key"] or secrets.token_urlsafe(16)
                 if proxy_type in REMOTE_PORT_PROXY_TYPES:
@@ -8735,6 +8897,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": True})
         except sqlite3.IntegrityError:
             self.send_json({"ok": False, "error": "隧道名称或公网端口已被使用"}, 400)
+        except NodeProtocolNotAllowed as e:
+            audit("tunnel_rejected_protocol", user, node_id, remote_port, e.proxy_type, "节点协议白名单拦截")
+            self.send_json({"ok": False, "error": str(e)}, 400)
         except Exception as e:
             self.send_json({"ok": False, "error": str(e)}, 400)
 
@@ -9351,16 +9516,26 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("端口池范围不合法")
             if port_end - port_start > 20000:
                 raise ValueError("单节点端口池不要超过 20000 个")
+            vhost_http_port = int(data.get("vhost_http_port", 0) or 0)
+            vhost_https_port = int(data.get("vhost_https_port", 0) or 0)
+            validate_node_vhost_ports(server_port, port_start, port_end, vhost_http_port, vhost_https_port)
+            protocols = normalize_node_protocols(data.get("protocols", NODE_DEFAULT_PROTOCOLS), vhost_http_port, vhost_https_port)
             with db() as conn:
                 cur = conn.execute(
-                    "INSERT INTO nodes(region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, active, note, created_at, expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, 1, note, now(), expires_at),
+                    "INSERT INTO nodes(region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, active, note, created_at, expires_at, protocols, vhost_http_port, vhost_https_port) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, 1, note, now(), expires_at, json.dumps(protocols), vhost_http_port, vhost_https_port),
                 )
                 node_id = int(cur.lastrowid)
                 conn.executemany("INSERT OR IGNORE INTO ports(node_id, port, created_at) VALUES(?,?,?)", [(node_id, p, now()) for p in range(port_start, port_end + 1)])
             # 新节点创建：立即连续探测几次确认正常（不阻塞响应）
             spawn_new_node_verify({"name": name, "server_addr": server_addr, "server_port": server_port, "active": True})
-            self.send_json({"ok": True, "message": f"节点 {region} / {name} 已创建"})
+            # vhost 协议启用时当场探测端口（尽力而为，不作为启用开关，结果随响应返回）
+            probe = check_node_vhost_ports({"server_addr": server_addr, "vhost_http_port": vhost_http_port, "vhost_https_port": vhost_https_port})
+            probe_note = ""
+            for key in ("vhost_http_port", "vhost_https_port"):
+                if probe.get(f"{key}_ok") is False:
+                    probe_note = "；注意：vhost 端口当前探测不可达，请确认 frps 已监听并放行防火墙"
+            self.send_json({"ok": True, "message": f"节点 {region} / {name} 已创建{probe_note}", "vhost_probe": probe})
         except sqlite3.IntegrityError:
             self.send_json({"ok": False, "error": "节点名称已存在"}, 400)
         except Exception as e:
@@ -9407,11 +9582,37 @@ class Handler(BaseHTTPRequestHandler):
                 if not row:
                     self.send_json({"ok": False, "error": "节点不存在"}, 404)
                     return
-                conn.execute(
-                    "UPDATE nodes SET region=?, name=?, server_addr=?, server_port=?, auth_token=?, web_port=?, dashboard_url=?, dashboard_user=?, dashboard_password=?, bandwidth_mbps=?, monthly_traffic_bytes=?, active=?, note=?, expires_at=?, frps_version=? WHERE id=?",
-                    (region, name, server_addr, server_port, auth_token, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, active, note, expires_at, manual_ver, node_id),
+                # 协议白名单/vhost 端口：字段未传时保持原值（兼容旧客户端）；传入则完整校验。
+                proto_fields_sent = any(k in data for k in ("protocols", "vhost_http_port", "vhost_https_port"))
+                vhost_http_port = int(data.get("vhost_http_port", row["vhost_http_port"] or 0) or 0) if proto_fields_sent else int(row["vhost_http_port"] or 0)
+                vhost_https_port = int(data.get("vhost_https_port", row["vhost_https_port"] or 0) or 0) if proto_fields_sent else int(row["vhost_https_port"] or 0)
+                protocols = normalize_node_protocols(
+                    data.get("protocols") if "protocols" in data else node_protocols_of(row),
+                    vhost_http_port, vhost_https_port,
                 )
-            self.send_json({"ok": True, "message": f"节点 {region} / {name} 已更新"})
+                if proto_fields_sent:
+                    validate_node_vhost_ports(server_port, int(row["port_start"]), int(row["port_end"]), vhost_http_port, vhost_https_port)
+                    # 降权保护：关闭仍被存量隧道使用的协议会被拒绝，避免静默打断在用服务。
+                    dropping = {p for p in node_protocols_of(row) if p not in protocols}
+                    if dropping:
+                        blocking = []
+                        for p in sorted(dropping):
+                            c = conn.execute("SELECT COUNT(*) c FROM tunnels WHERE node_id=? AND proxy_type=?", (node_id, p)).fetchone()["c"]
+                            if c:
+                                blocking.append(f"{p}×{c}")
+                        if blocking:
+                            raise ValueError("节点上仍有隧道在使用即将关闭的协议（" + "、".join(blocking) + "），请先迁移或删除这些隧道再保存")
+                conn.execute(
+                    "UPDATE nodes SET region=?, name=?, server_addr=?, server_port=?, auth_token=?, web_port=?, dashboard_url=?, dashboard_user=?, dashboard_password=?, bandwidth_mbps=?, monthly_traffic_bytes=?, active=?, note=?, expires_at=?, frps_version=?, protocols=?, vhost_http_port=?, vhost_https_port=? WHERE id=?",
+                    (region, name, server_addr, server_port, auth_token, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, active, note, expires_at, manual_ver, json.dumps(protocols), vhost_http_port, vhost_https_port, node_id),
+                )
+            # vhost 端口当场探测（尽力而为，不阻断保存，结果随响应返回）
+            probe = check_node_vhost_ports({"server_addr": server_addr, "vhost_http_port": vhost_http_port, "vhost_https_port": vhost_https_port})
+            probe_note = ""
+            for key in ("vhost_http_port", "vhost_https_port"):
+                if probe.get(f"{key}_ok") is False:
+                    probe_note = "；注意：vhost 端口当前探测不可达，请确认 frps 已监听并放行防火墙"
+            self.send_json({"ok": True, "message": f"节点 {region} / {name} 已更新{probe_note}", "vhost_probe": probe})
         except sqlite3.IntegrityError:
             self.send_json({"ok": False, "error": "节点名称已存在"}, 400)
         except Exception as e:

@@ -19,6 +19,8 @@ FRPS_BIND_PORT="${FRPS_BIND_PORT:-7000}"
 FRPS_TOKEN="${FRPS_TOKEN:-}"
 PORT_START="${PORT_START:-}"
 PORT_END="${PORT_END:-}"
+VHOST_HTTP_PORT="${VHOST_HTTP_PORT:-}"
+VHOST_HTTPS_PORT="${VHOST_HTTPS_PORT:-}"
 FRPS_DASHBOARD_PORT="${FRPS_DASHBOARD_PORT:-7500}"
 FRPS_DASHBOARD_USER="${FRPS_DASHBOARD_USER:-admin}"
 FRPS_DASHBOARD_PWD="${FRPS_DASHBOARD_PWD:-}"
@@ -244,6 +246,44 @@ if [[ $PORT_COUNT -gt 20000 ]]; then
 fi
 echo -e "  → 端口池：${PORT_START}-${PORT_END}（共 ${PORT_COUNT} 个）"
 
+# ── vhost 端口（http/tcpmux/https 协议用，可跳过） ──────────
+
+for spec in "VHOST_HTTP_PORT:HTTP" "VHOST_HTTPS_PORT:HTTPS"; do
+  var="${spec%%:*}"; label="${spec##*:}"
+  if [[ -n "${!var}" ]]; then
+    [[ "${!var}" =~ ^[0-9]+$ ]] || err "vhost ${label} 端口必须是数字：${!var}"
+  elif [[ -t 3 ]]; then
+    while true; do
+      ask "$var" "  vhost ${label} 端口（http/https 协议用，回车跳过）："
+      [[ -z "${!var}" ]] && break
+      [[ "${!var}" =~ ^[0-9]+$ ]] && break
+      echo '  ❌ 端口必须是数字'
+    done
+  fi
+done
+
+if [[ -n "$VHOST_HTTP_PORT" && "$VHOST_HTTP_PORT" -eq "$FRPS_BIND_PORT" ]]; then
+  err "vhost HTTP 端口不能与 frps 通信端口 ${FRPS_BIND_PORT} 相同"
+fi
+if [[ -n "$VHOST_HTTPS_PORT" && "$VHOST_HTTPS_PORT" -eq "$FRPS_BIND_PORT" ]]; then
+  err "vhost HTTPS 端口不能与 frps 通信端口 ${FRPS_BIND_PORT} 相同"
+fi
+if [[ -n "$VHOST_HTTP_PORT" && -n "$VHOST_HTTPS_PORT" && "$VHOST_HTTP_PORT" == "$VHOST_HTTPS_PORT" ]]; then
+  err "vhost HTTP 与 HTTPS 端口不能相同"
+fi
+if [[ -n "$VHOST_HTTP_PORT" && "$PORT_START" -le "$VHOST_HTTP_PORT" && "$VHOST_HTTP_PORT" -le "$PORT_END" ]]; then
+  err "vhost HTTP 端口落在用户端口池 ${PORT_START}-${PORT_END} 内，会被分配给用户"
+fi
+if [[ -n "$VHOST_HTTPS_PORT" && "$PORT_START" -le "$VHOST_HTTPS_PORT" && "$VHOST_HTTPS_PORT" -le "$PORT_END" ]]; then
+  err "vhost HTTPS 端口落在用户端口池 ${PORT_START}-${PORT_END} 内，会被分配给用户"
+fi
+
+PROTOCOLS='["tcp","udp"'
+if [[ -n "$VHOST_HTTP_PORT" ]]; then PROTOCOLS="$PROTOCOLS,\"http\",\"tcpmux\""; fi
+if [[ -n "$VHOST_HTTPS_PORT" ]]; then PROTOCOLS="$PROTOCOLS,\"https\""; fi
+PROTOCOLS="$PROTOCOLS]"
+echo -e "  → 开放协议：${PROTOCOLS}"
+
 # ── dashboard 凭据 ───────────────────────────────────────────
 
 if [[ -z "$FRPS_DASHBOARD_PWD" ]]; then
@@ -273,9 +313,12 @@ print(json.dumps({
     'dashboard_user': sys.argv[11],
     'dashboard_password': sys.argv[12],
     'bandwidth_mbps': int(sys.argv[13] or 0),
-    'note': sys.argv[14]
+    'note': sys.argv[14],
+    'protocols': json.loads(sys.argv[15]),
+    'vhost_http_port': int(sys.argv[16] or 0),
+    'vhost_https_port': int(sys.argv[17] or 0)
 }, ensure_ascii=False))
-" "$SETUP_KEY" "$NODE_NAME" "$REGION" "$SERVER_IP" "$FRPS_BIND_PORT" "$FRPS_TOKEN" "$PORT_START" "$PORT_END" "$FRPS_DASHBOARD_PORT" "$DASHBOARD_URL" "$FRPS_DASHBOARD_USER" "$FRPS_DASHBOARD_PWD" "${BANDWIDTH_MBPS:-0}" "$NOTE")"
+" "$SETUP_KEY" "$NODE_NAME" "$REGION" "$SERVER_IP" "$FRPS_BIND_PORT" "$FRPS_TOKEN" "$PORT_START" "$PORT_END" "$FRPS_DASHBOARD_PORT" "$DASHBOARD_URL" "$FRPS_DASHBOARD_USER" "$FRPS_DASHBOARD_PWD" "${BANDWIDTH_MBPS:-0}" "$NOTE" "$PROTOCOLS" "${VHOST_HTTP_PORT:-0}" "${VHOST_HTTPS_PORT:-0}")"
 
 API_RESP="$(set +e; curl -sS --connect-timeout 10 -X POST "${PANEL_URL}/api/setup/register-node" \
   -H "Content-Type: application/json" \
@@ -398,6 +441,17 @@ ops = ["Login", "NewProxy"]
 EOF
 
 log "配置文件已生成：${CONFIG_PATH}"
+
+# vhost 监听端口：仅当配置了才写入（http/tcpmux/https 协议依赖）
+if [[ -n "$VHOST_HTTP_PORT" ]]; then
+  sed -i "/^kcpBindPort = /a vhostHTTPPort = ${VHOST_HTTP_PORT}" "${CONFIG_PATH}"
+fi
+if [[ -n "$VHOST_HTTPS_PORT" ]]; then
+  sed -i "/^kcpBindPort = /a vhostHTTPSPort = ${VHOST_HTTPS_PORT}" "${CONFIG_PATH}"
+fi
+if [[ -n "$VHOST_HTTP_PORT" || -n "$VHOST_HTTPS_PORT" ]]; then
+  log "vhost 监听：HTTP=${VHOST_HTTP_PORT:-未启用} HTTPS=${VHOST_HTTPS_PORT:-未启用}（记得在防火墙/安全组放行）"
+fi
 
 # ── systemd 服务 ────────────────────────────────────────────
 
