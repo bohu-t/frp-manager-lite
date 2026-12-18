@@ -4461,11 +4461,12 @@ async function loadAdmin(section=currentAdminSection){
       <td>${esc(n.frps_version || '-')}</td>
       <td class="proto-list" title="${esc((n.protocols || []).join(' '))}${(n.vhost_pending || []).length ? ' 待就绪:' + esc((n.vhost_pending || []).join(' ')) : ''}">${protoListText(n.protocols, n.vhost_pending)}</td>
       <td>${n.port_start}-${n.port_end}</td><td>${n.free_count}/${n.port_count}</td>
+      <td>${nodeAgentCell(n)}</td>
       <td>${n.active ? '<span class="ok">启用</span>' : '<span class="bad">停用</span>'}</td>
       <td>${Number(n.month_used_gb || 0)} / ${Number(n.monthly_traffic_gb || 0) > 0 ? Number(n.monthly_traffic_gb) + ' GB' : '不限'}${n.traffic_exceeded ? ' <span class="bad">已用尽</span>' : ''}</td>
-      <td>${esc(n.note)}</td>
-      <td class="actions node-actions">${(Number(n.owner_id || 0) === 0 && isAdminRole(currentUser?.role)) || (Number(n.owner_id || 0) > 0 && Number(n.owner_id) === Number(currentUser?.id)) ? `<button class="node-action" onclick='editNode(${JSON.stringify(n)})'>编辑</button>` : ''}<button class="node-action" onclick="nodeToggle(${n.id})">${n.active ? '停用' : '启用'}</button><a class="btn node-action" href="/config/frps.example.toml?node_id=${n.id}">frps配置</a><button class="node-action node-action-danger" onclick="nodeDelete(${n.id})">删除</button></td>
-    </tr>`).join('') || emptyRow(11, '还没有节点');
+      <td title="${esc(n.note)}">${esc(n.note)}</td>
+      <td class="actions node-actions node-sticky-col">${(Number(n.owner_id || 0) === 0 && isAdminRole(currentUser?.role)) || (Number(n.owner_id || 0) > 0 && Number(n.owner_id) === Number(currentUser?.id)) ? `<button class="node-action" onclick='editNode(${JSON.stringify(n)})'>编辑</button>` : ''}<button class="node-action" onclick="nodeToggle(${n.id})">${n.active ? '停用' : '启用'}</button><a class="btn node-action" href="/config/frps.example.toml?node_id=${n.id}">frps配置</a><button class="node-action node-action-danger" onclick="nodeDelete(${n.id})">删除</button></td>
+    </tr>`).join('') || emptyRow(13, '还没有节点');
   const logRows = logsSlice.map((l, i) => `
     <tr><td>${(riskPage - 1) * ADMIN_PAGE_SIZE + i + 1}</td><td>${esc(l.event)}</td><td>${esc(l.username || '-')}</td><td>${esc(l.remote_port || '-')}</td><td>${esc(l.proxy_type || '-')}</td><td>${esc(l.detail || '')}</td><td>${fmtTs(l.created_at)}</td></tr>
   `).join('') || emptyRow(7, '暂无审计日志');
@@ -4479,7 +4480,7 @@ async function loadAdmin(section=currentAdminSection){
     </tr>`).join('') || emptyRow(8, '还没有软件授权码');
   const adminNodeOptions = nodeOptions((data.nodes || []).filter(n => n.active));
   const nodeHtml = `
-    <section class="card" id="nodes"><div class="section-title"><div><h2>${stIcon('node')}节点列表</h2><p>启用节点优先，剩余端口多的排前面</p></div><button type="button" onclick="openNodeWizard()">新增节点</button></div><table><thead><tr><th>序号</th><th>地区</th><th>节点</th><th>归属</th><th>frps</th><th>版本</th><th>协议</th><th>端口池</th><th>剩余</th><th>状态</th><th>月流量</th><th>备注</th><th>操作</th></tr></thead><tbody>${nodeRows}</tbody></table>${paginationHtml('nodes', nodesPage, (data.nodes || []).length, ADMIN_PAGE_SIZE)}</section
+    <section class="card" id="nodes"><div class="section-title"><div><h2>${stIcon('node')}节点列表</h2><p>启用节点优先，剩余端口多的排前面</p></div><button type="button" onclick="openNodeWizard()">新增节点</button></div><table><thead><tr><th>序号</th><th>地区</th><th>节点</th><th>归属</th><th>frps</th><th>版本</th><th>协议</th><th>端口池</th><th>剩余</th><th>Agent</th><th>状态</th><th>月流量</th><th>备注</th><th class="node-sticky-col">操作</th></tr></thead><tbody>${nodeRows}</tbody></table>${paginationHtml('nodes', nodesPage, (data.nodes || []).length, ADMIN_PAGE_SIZE)}</section
   `;
   const plansList = data.plans || [];
   const orderList = data.orders || [];
@@ -5333,6 +5334,17 @@ function fmtBytes(bytes){
   return `${bytes.toFixed(i ? 1 : 0)} ${units[i]}`;
 }
 
+function nodeAgentCell(n){
+  const last = Number(n.agent_last_seen || 0);
+  if(!last) return '<span class="muted">未安装</span>';
+  const age = Math.max(0, Math.floor(Date.now() / 1000) - last);
+  const fresh = age <= 180;
+  const when = age < 60 ? (age + '秒前') : (age < 3600 ? (Math.floor(age / 60) + '分钟前') : (Math.floor(age / 3600) + '小时前'));
+  const ver = n.agent_version ? ` v${esc(n.agent_version)}` : '';
+  const err = String(n.config_error || '').trim();
+  const synced = Number(n.config_synced_at || 0);
+  return `<span class="${fresh ? 'ok' : 'bad'}" title="${esc((n.agent_hostname || '') + ' · ' + when + (synced ? ' · 配置已同步' : '') + (err ? ' · ' + err : ''))}">${fresh ? '● 在线' : '○ 离线'}${ver}</span>${err ? ` <span class="bad" title="${esc(err)}">同步失败</span>` : ''}`;
+}
 function nodeStatusBadge(n){
   if(!n.active) return '<span class="muted">已停用</span>';
   if(n.auth_status === 'online') return '<span class="ok">正常</span>';

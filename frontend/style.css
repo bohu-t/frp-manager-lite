@@ -2713,3 +2713,15 @@ html[data-theme="dark"] .docs-card .docs-body{color:#e2e8f0}
 .node-edit-modal .modal-title p{margin:2px 0 0;font-size:12px}
 .node-edit-modal form.grid{margin-top:0}
 @media(max-width:760px){.node-edit-modal .grid{grid-template-columns:1fr}}
+
+/* 节点列表：操作列固定右侧，避免横向滚动时看不到操作 */
+#nodes .node-sticky-col{position:sticky;right:0;z-index:2;background:#fff;box-shadow:-6px 0 10px -8px rgba(15,23,42,.25)}
+#nodes thead th.node-sticky-col{z-index:3;background:#f8fafc}
+:root[data-theme="dark"] #nodes .node-sticky-col{background:#0f172a}
+:root[data-theme="dark"] #nodes thead th.node-sticky-col{background:#1e293b}
+
+/* 节点列表：14 列时压缩单元格，尽量在窗口内放下 */
+#nodes table{font-size:12px}
+#nodes th,#nodes td{padding:9px 8px}
+#nodes .node-actions{gap:4px}
+#nodes .node-actions .node-action{min-width:0;padding:4px 6px}

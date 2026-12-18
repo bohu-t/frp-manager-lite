@@ -618,7 +618,56 @@ EOF
   log "端口限速同步已启用：fml-port-rate-limit-${NODE_NAME}.timer"
 }
 
-install_rate_limit_sync
+install_node_agent() {
+  local agent_dir="/opt/fml-agent"
+  local agent_py="${agent_dir}/fml-agent.py"
+  local agent_cfg="/etc/fml-agent.json"
+  local svc_name="fml-agent-${NODE_NAME}"
+  command -v python3 >/dev/null 2>&1 || { warn "缺少 python3，跳过 fml-agent 安装"; return 0; }
+  mkdir -p "$agent_dir" /var/lib/fml-agent
+  # agent 脚本：优先从面板下载（与面板同版本）——取不到时跳过
+  if ! curl -fsSL --connect-timeout 8 --max-time 20 "${PANEL_URL%/}/fml-agent.py" -o "$agent_py" 2>/dev/null; then
+    warn "下载 fml-agent.py 失败（跳过 agent 安装，稍后可重跑本脚本）"; rm -f "$agent_py"; return 0
+  fi
+  chmod 0755 "$agent_py"
+  FML_AGENT_CFG_PATH="$agent_cfg" FML_AGENT_PANEL="$PANEL_URL" FML_AGENT_NODE_ID="$NODE_ID" \
+  FML_AGENT_TOKEN="$FRPS_TOKEN" FML_AGENT_FRPS_DIR="$FRPS_DIR" FML_AGENT_CONFIG_PATH="$CONFIG_PATH" \
+  FML_AGENT_SERVICE="$SERVICE_NAME" python3 - <<'PYEOF'
+import json, os
+cfg = {
+  "panel_url": os.environ["FML_AGENT_PANEL"],
+  "node_id": int(os.environ.get("FML_AGENT_NODE_ID") or 0),
+  "token": os.environ["FML_AGENT_TOKEN"],
+  "interval": 30,
+  "frps_dir": os.environ["FML_AGENT_FRPS_DIR"],
+  "config_path": os.environ["FML_AGENT_CONFIG_PATH"],
+  "service": os.environ["FML_AGENT_SERVICE"],
+}
+open(os.environ["FML_AGENT_CFG_PATH"], "w", encoding="utf-8").write(json.dumps(cfg, ensure_ascii=False, indent=2))
+PYEOF
+  chmod 0600 "$agent_cfg"
+  cat > "/etc/systemd/system/${svc_name}.service" <<EOF
+[Unit]
+Description=fml-agent for frp-manager-lite node ${NODE_NAME}
+After=network-online.target ${SERVICE_NAME}.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env python3 ${agent_py}
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable "${svc_name}" >/dev/null 2>&1 || true
+  systemctl restart "${svc_name}" || warn "fml-agent 启动失败，可查看：journalctl -u ${svc_name} -n 30"
+  log "fml-agent 已安装并启动：${svc_name}（面板改配置后约 30 秒内自动同步 frps）"
+}
+
+install_node_agent
 
 # ── 完成 ────────────────────────────────────────────────────
 

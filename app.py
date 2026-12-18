@@ -1938,6 +1938,11 @@ def node_public(row: sqlite3.Row) -> dict[str, Any]:
         "vhost_pending": node_pending_protocols_of(row),
         "vhost_http_port": int(row_val(row, "vhost_http_port", 0) or 0),
         "vhost_https_port": int(row_val(row, "vhost_https_port", 0) or 0),
+        "agent_last_seen": int(row_val(row, "agent_last_seen", 0) or 0),
+        "agent_version": str(row_val(row, "agent_version", "") or ""),
+        "agent_hostname": str(row_val(row, "agent_hostname", "") or ""),
+        "config_synced_at": int(row_val(row, "config_synced_at", 0) or 0),
+        "config_error": str(row_val(row, "config_error", "") or ""),
     }
 
 
@@ -2204,11 +2209,31 @@ def check_node_auth_port(node: dict[str, Any]) -> dict[str, Any]:
         return {"auth_status": "offline", "auth_port_ok": False, "auth_checked_at": checked_at, "auth_message": msg}
 
 
+# agent 心跳超过这个秒数视为失联，回退到面板 TCP 探测
+NODE_AGENT_STALE_SECONDS = int(os.getenv("FML_NODE_AGENT_STALE_SECONDS", "180") or "180")
+NODE_AGENT_FIELDS = ("agent_last_seen", "agent_version", "agent_hostname", "config_synced_at", "config_error")
+
+
+def apply_agent_heartbeat_status(n: dict[str, Any]) -> None:
+    """agent 心跳新鲜时直接判定在线（不需要从面板能 TCP 连到节点）。"""
+    last = int(n.get("agent_last_seen", 0) or 0)
+    if last and (now() - last) <= NODE_AGENT_STALE_SECONDS:
+        n["auth_status"] = "online"
+        n["auth_port_ok"] = True
+        n["auth_checked_at"] = last
+        n["auth_latency_ms"] = 0
+        n["auth_message"] = "agent 心跳正常"
+        n["agent_online"] = True
+
+
 def attach_node_auth_port_status(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not nodes:
         return nodes
     pending: list[dict[str, Any]] = []
     for n in nodes:
+        apply_agent_heartbeat_status(n)
+        if n.get("agent_online"):
+            continue
         cached = node_health_lookup(n)
         if cached is not None:
             n.update(cached)
@@ -2328,8 +2353,13 @@ def refresh_node_health_snapshot() -> None:
     global _node_health_ts
     with db() as conn:
         rows = [node_public(r) for r in conn.execute("SELECT * FROM nodes ORDER BY id")]
-    if rows:
-        probe_node_auth_ports(rows)
+    pending_probe: list[dict[str, Any]] = []
+    for n in rows:
+        apply_agent_heartbeat_status(n)
+        if not n.get("agent_online"):
+            pending_probe.append(n)
+    if pending_probe:
+        probe_node_auth_ports(pending_probe)
     # 待就绪协议转正：注册早于 frps 部署的节点，frps 起来后自动开放对应协议
     try:
         promote_pending_vhost_protocols(rows)
@@ -2364,7 +2394,7 @@ def refresh_node_health_snapshot() -> None:
         pass
     cache: dict[str, dict[str, Any]] = {}
     for n in rows:
-        cache[_node_health_key(n)] = {k: n.get(k) for k in ("auth_status", "auth_port_ok", "auth_checked_at", "auth_latency_ms", "auth_message")}
+        cache[_node_health_key(n)] = {k: n.get(k) for k in ("auth_status", "auth_port_ok", "auth_checked_at", "auth_latency_ms", "auth_message", "agent_online")}
     with _node_health_lock:
         _node_health_cache.clear()
         _node_health_cache.update(cache)
@@ -3672,6 +3702,16 @@ def init_db() -> None:
         )
         if "bandwidth_mbps" not in node_cols:
             conn.execute("ALTER TABLE nodes ADD COLUMN bandwidth_mbps INTEGER NOT NULL DEFAULT 0")
+        for col, ddl in (
+            ("agent_last_seen", "INTEGER NOT NULL DEFAULT 0"),
+            ("agent_version", "TEXT NOT NULL DEFAULT ''"),
+            ("agent_hostname", "TEXT NOT NULL DEFAULT ''"),
+            ("agent_report", "TEXT NOT NULL DEFAULT ''"),
+            ("config_synced_at", "INTEGER NOT NULL DEFAULT 0"),
+            ("config_error", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if col not in node_cols:
+                conn.execute(f"ALTER TABLE nodes ADD COLUMN {col} {ddl}")
         # software_license.server_url migration
         sw_cols = {r["name"] for r in conn.execute("PRAGMA table_info(software_license)").fetchall()}
         if "server_url" not in sw_cols:
@@ -3967,6 +4007,45 @@ def int_or_none(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def node_agent_auth(self, node_id: int, token: str) -> sqlite3.Row | None:
+    """节点 agent 身份校验：node_id + 节点 auth_token（与注册/插件同一把钥匙）。"""
+    try:
+        nid = int(node_id or 0)
+    except (TypeError, ValueError):
+        nid = 0
+    if nid <= 0 or not token:
+        return None
+    with db() as conn:
+        row = conn.execute("SELECT * FROM nodes WHERE id=?", (nid,)).fetchone()
+    if not row:
+        return None
+    if not hmac.compare_digest(str(row["auth_token"] or ""), str(token)):
+        return None
+    return row
+
+
+def node_agent_desired_config(row: sqlite3.Row) -> dict[str, Any]:
+    """面板期望的 frps 配置（只包含可安全远程同步的字段）。"""
+    protocols = node_protocols_of(row)
+    vhost_http = int(row_val(row, "vhost_http_port", 0) or 0)
+    vhost_https = int(row_val(row, "vhost_https_port", 0) or 0)
+    return {
+        "bindPort": int(row["server_port"] or 0),
+        "vhostHTTPPort": vhost_http if ("http" in protocols or "tcpmux" in protocols) and vhost_http else 0,
+        "vhostHTTPSPort": vhost_https if "https" in protocols else 0,
+        "portStart": int(row["port_start"] or 0),
+        "portEnd": int(row["port_end"] or 0),
+        "authToken": str(row["auth_token"] or ""),
+        "protocols": protocols,
+        "frpChannel": str(row_val(row, "frp_channel", "") or "stable"),
+        "frpVersion": str(row_val(row, "frp_version", "") or ""),
+        "panelUrl": "",
+        "nodeId": int(row["id"]),
+        "pluginPath": f"/frp-plugin?node_id={int(row['id'])}&node_token={urllib.parse.quote(str(row['auth_token'] or ''), safe='')}",
+        "nodeName": str(row["name"] or ""),
+    }
 
 
 def plugin_node_from_query(path: str) -> tuple[int | None, str]:
@@ -6728,6 +6807,8 @@ class Handler(BaseHTTPRequestHandler):
             self.frp_plugin()
         elif path == "/api/setup/register-node":
             self.setup_register_node()
+        elif path == "/api/node-agent/report":
+            self.node_agent_report()
         elif path == "/api/wecom/bind":
             self.wecom_bind_callback()
         elif path == "/api/license/activate" and SOFTWARE_LICENSE_AUTHORITY:
@@ -6749,6 +6830,48 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             self.send_json({"ok": False, "error": str(e)}, 400)
 
+    def node_agent_report(self) -> None:
+        """节点 agent 上报心跳/运行状态/同步结果。鉴权：node_id + auth_token。"""
+        try:
+            data = self.read_json()
+        except Exception as e:
+            self.send_json({"ok": False, "error": str(e)}, 400)
+            return
+        node_id = int_or_none(data.get("node_id"))
+        token = str(data.get("token") or "")
+        row = node_agent_auth(self, node_id or 0, token)
+        if not row:
+            self.send_json({"ok": False, "error": "forbidden"}, 403)
+            return
+        nid = int(row["id"])
+        ts = now()
+        # 运行态：frps 是否运行、监听端口、版本、主机名、流量/负载、同步结果
+        running = bool(data.get("frps_running"))
+        frps_version = str(data.get("frps_version") or "").strip()[:32]
+        hostname = str(data.get("hostname") or "").strip()[:80]
+        cfg_synced = bool(data.get("config_synced"))
+        cfg_err = str(data.get("config_error") or "").strip()[:300]
+        report = {
+            "frps_running": running,
+            "frps_version": frps_version,
+            "hostname": hostname,
+            "load": data.get("load"),
+            "memory": data.get("memory"),
+            "listening_ports": data.get("listening_ports") or [],
+            "uptime_seconds": data.get("uptime_seconds"),
+            "reported_at": ts,
+        }
+        with db() as conn:
+            updates = ["agent_last_seen=?", "agent_version=?", "agent_hostname=?", "agent_report=?"]
+            params: list[Any] = [ts, str(data.get("agent_version") or "")[:32], hostname, json.dumps(report, ensure_ascii=False)]
+            if frps_version:
+                updates.append("frps_version=?"); params.append(frps_version)
+            if cfg_synced:
+                updates.append("config_synced_at=?"); params.append(ts)
+            updates.append("config_error=?"); params.append(cfg_err)
+            params.append(nid)
+            conn.execute(f"UPDATE nodes SET {', '.join(updates)} WHERE id=?", params)
+        self.send_json({"ok": True, "next_poll_seconds": 30})
     def wecom_bind_callback(self) -> None:
         """Bncr 插件回调：群里发送绑定码后，绑定企微 userid。"""
         try:
@@ -7217,7 +7340,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/nodes":
             with db() as conn:
-                self.send_json({"ok": True, "nodes": list_public_nodes(conn, active_only=True)})
+                nodes = list_public_nodes(conn, active_only=True)
+            attach_node_auth_port_status(nodes)
+            self.send_json({"ok": True, "nodes": nodes})
             return
         if path == "/api/user/nodes":
             user_row = self.current_user
@@ -7280,6 +7405,20 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/host/port-rate-rules":
             self.host_port_rate_rules()
+            return
+        if path == "/api/node-agent/config":
+            q = urllib.parse.parse_qs(urlparse(self.path).query)
+            node_id = int_or_none((q.get("node_id") or [""])[0])
+            token = str((q.get("token") or [""])[0])
+            row = node_agent_auth(self, node_id or 0, token)
+            if not row:
+                self.send_json({"ok": False, "error": "forbidden"}, 403)
+                return
+            cfg = node_agent_desired_config(row)
+            cfg["panelUrl"] = f"http://{self.headers.get('Host', '')}".strip()
+            self.send_json({"ok": True, "config": cfg, "agent_last_seen": int(row_val(row, "agent_last_seen", 0) or 0),
+                            "config_synced_at": int(row_val(row, "config_synced_at", 0) or 0),
+                            "config_error": str(row_val(row, "config_error", "") or "")})
             return
         if path == "/api/me":
             user = self.current_user
@@ -7979,6 +8118,11 @@ class Handler(BaseHTTPRequestHandler):
                     "vhost_pending": n.get("vhost_pending", []),
                     "vhost_http_port": int(n.get("vhost_http_port", 0) or 0),
                     "vhost_https_port": int(n.get("vhost_https_port", 0) or 0),
+                    "agent_last_seen": int(n.get("agent_last_seen", 0) or 0),
+                    "agent_version": str(n.get("agent_version", "") or ""),
+                    "agent_hostname": str(n.get("agent_hostname", "") or ""),
+                    "config_synced_at": int(n.get("config_synced_at", 0) or 0),
+                    "config_error": str(n.get("config_error", "") or ""),
                 }
                 for n in nodes
             ])
