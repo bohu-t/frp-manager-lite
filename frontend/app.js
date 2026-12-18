@@ -5155,6 +5155,8 @@ function wireEditNodeForm(){
           if(k === 'proto') continue;
           body[k] = v;
         }
+        const badEditChars = nodeNameBadChars(body.name);
+        if(badEditChars.length){ show('节点名包含不可用符号：' + badEditChars.join(' '), true); return; }
         const protos = Array.from(editNodeForm.querySelectorAll('input[name="proto"]:checked')).map(cb => cb.value);
         if(!protos.length){ show('至少开放一种协议', true); return; }
         const bwEdit = Number(String(body.bandwidth_mbps || '').trim() || 0);
@@ -5179,7 +5181,7 @@ function nodeEditModalTemplate(){
     <section class="modal-page card node-edit-modal" id="editNodeCard"><div class="section-title modal-title"><div><h2>${stIcon('edit')}编辑节点</h2><p>建议使用稳定域名，方便后期更换 VPS</p></div><button type="button" class="secondary modal-close" onclick="closeEditNode()">关闭 ×</button></div><form id="editNodeForm" class="grid">
       <input type="hidden" name="id">
       <div><label>地区</label><input name="region" required></div>
-      <div><label>节点名</label><input name="name" required></div>
+      <div><label>节点名</label><input name="name" required oninput="setNodeNameHint(this)"><span id="nodeNameHint" class="muted small hidden"></span></div>
       <div><label>frps 域名/地址</label><input name="server_addr" required></div>
       <div><label>frps bindPort</label><input name="server_port" type="number" min="1" max="65535"></div>
       <div><label>frps token</label><input name="auth_token" required></div>
@@ -5255,6 +5257,25 @@ function genRandomToken(len){
 }
 /* ---- 新增节点弹窗分步向导 ---- */
 let nodeWizard = null;
+const NODE_NAME_BAD_RE = /[\x00-\x1f\\/'"`]/;
+function nodeNameBadChars(v){
+  const bad = [];
+  for(const ch of String(v || '')){ if(NODE_NAME_BAD_RE.test(ch) && !bad.includes(ch)) bad.push(ch); }
+  return bad;
+}
+function nodeNameHintText(v){
+  const bad = nodeNameBadChars(v);
+  if(!bad.length) return '';
+  return `符号不可用：${bad.map(c => c === '\\' ? '\\\\' : c).join(' ')}`;
+}
+function setNodeNameHint(input){
+  if(!input) return;
+  const box = document.querySelector('#nodeNameHint');
+  const msg = nodeNameHintText(input.value);
+  if(box){ box.textContent = msg; box.classList.toggle('hidden', !msg); }
+  if(msg) input.setCustomValidity('节点名包含不可用符号'); else input.setCustomValidity('');
+}
+
 const NODE_WIZARD_STEPS = ['基本信息','接入与端口','协议与版本','生成脚本'];
 function nodeWizardDefault(){
   return {
@@ -5295,7 +5316,7 @@ function nodeWizardStepper(){
 function nodeWizardStep1(d){
   return `<div class="grid">
     <div><label>地区</label><input name="region" value="${esc(d.region)}" placeholder="香港 / 日本 / 美国" required></div>
-    <div><label>节点名</label><input name="name" value="${esc(d.name)}" placeholder="hk-1" required></div>
+    <div><label>节点名</label><input name="name" value="${esc(d.name)}" placeholder="hk-1" required oninput="setNodeNameHint(this)"><span id="nodeNameHint" class="muted small hidden"></span></div>
     <div><label>带宽（Mbps）</label><input name="bandwidth_mbps" type="number" min="1" step="1" required value="${esc(d.bandwidth_mbps)}" placeholder="例如 100"><span class="muted small">服务器带宽，必须填写</span></div>
     <div><label>月流量上限（GB）</label><input name="monthly_traffic_gb" type="number" min="0" step="0.1" value="${esc(d.monthly_traffic_gb)}"><span class="muted small">0 表示不限</span></div>
     <div><label>服务器到期时间</label><input name="expires_at" type="date" value="${esc(d.expires_at)}"><span class="muted small">留空表示不限期</span></div>
@@ -5377,6 +5398,8 @@ function nodeWizardNext(){
   const step = nodeWizard.step;
   if(step === 1){
     if(!String(d.region || '').trim() || !String(d.name || '').trim()){ show('请填写地区与节点名', true); return; }
+    const badNameChars = nodeNameBadChars(d.name);
+    if(badNameChars.length){ show('节点名包含不可用符号：' + badNameChars.join(' '), true); return; }
     const bw = Number(String(d.bandwidth_mbps || '').trim() || 0);
     if(!(bw >= 1)){ show('请填写带宽（Mbps，必须大于 0）', true); return; }
   }
