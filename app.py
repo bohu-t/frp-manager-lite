@@ -6809,7 +6809,9 @@ class Handler(BaseHTTPRequestHandler):
             dashboard_url = str(data.get("dashboard_url", "")).strip().rstrip("/")[:300]
             dashboard_user = str(data.get("dashboard_user", "")).strip()[:80]
             dashboard_password = str(data.get("dashboard_password", "")).strip()[:200]
-            bandwidth_mbps = max(0, int(data.get("bandwidth_mbps", 0) or 0))
+            bandwidth_mbps = int(data.get("bandwidth_mbps", 0) or 0)
+            if bandwidth_mbps < 1:
+                raise ValueError("请填写带宽（Mbps，必须大于 0）")
             if not name or not name.replace("_", "").replace("-", "").isalnum():
                 raise ValueError("节点名称只能包含字母、数字、下划线、短横线")
             if not server_addr:
@@ -9664,7 +9666,9 @@ class Handler(BaseHTTPRequestHandler):
             dashboard_url = str(data.get("dashboard_url", "")).strip().rstrip("/")[:300]
             dashboard_user = str(data.get("dashboard_user", "")).strip()[:80]
             dashboard_password = str(data.get("dashboard_password", "")).strip()[:200]
-            bandwidth_mbps = max(0, int(data.get("bandwidth_mbps", 0) or 0))
+            bandwidth_mbps = int(data.get("bandwidth_mbps", 0) or 0)
+            if bandwidth_mbps < 1:
+                raise ValueError("请填写带宽（Mbps，必须大于 0）")
             try:
                 monthly_gb = max(0.0, float(data.get("monthly_traffic_gb", 0) or 0))
             except (TypeError, ValueError):
@@ -9733,7 +9737,9 @@ class Handler(BaseHTTPRequestHandler):
             dashboard_url = str(data.get("dashboard_url", "")).strip().rstrip("/")[:300]
             dashboard_user = str(data.get("dashboard_user", "")).strip()[:80]
             dashboard_password = str(data.get("dashboard_password", "")).strip()[:200]
-            bandwidth_mbps = max(0, int(data.get("bandwidth_mbps", 0) or 0))
+            bandwidth_mbps = int(data.get("bandwidth_mbps", 0) or 0)
+            if bandwidth_mbps < 1:
+                raise ValueError("请填写带宽（Mbps，必须大于 0）")
             try:
                 monthly_gb = max(0.0, float(data.get("monthly_traffic_gb", 0) or 0))
             except (TypeError, ValueError):

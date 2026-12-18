@@ -4486,7 +4486,7 @@ async function loadAdmin(section=currentAdminSection){
       <div><label>frps 域名/地址</label><input name="server_addr" required></div>
       <div><label>frps bindPort</label><input name="server_port" type="number" min="1" max="65535"></div>
       <div><label>frps token</label><input name="auth_token" required></div>
-      <div><label>带宽（Mbps）</label><input name="bandwidth_mbps" type="number" min="0" step="1" placeholder="例如 100"><span class="muted small">填写节点带宽，0 表示不限</span></div>
+      <div><label>带宽（Mbps）</label><input name="bandwidth_mbps" type="number" min="1" step="1" required placeholder="例如 100"><span class="muted small">服务器带宽，必须填写</span></div>
       <div><label>月流量上限（GB）</label><input name="monthly_traffic_gb" type="number" min="0" step="0.1" placeholder="例如 1000"><span class="muted small">0 表示不限；用完后该节点停止服务</span></div>
       <div><label>服务器到期时间</label><input name="expires_at" type="date"><span class="muted small">留空表示不限期</span></div>
       <div><label>frps 版本</label><input name="frps_version" placeholder="例如 0.66.0"><span class="muted small">dashboard 可访问时会自动更新</span></div>
@@ -4684,6 +4684,8 @@ async function loadAdmin(section=currentAdminSection){
       }
       const protos = Array.from(editNodeForm.querySelectorAll('input[name="proto"]:checked')).map(cb => cb.value);
       if(!protos.length){ show('至少开放一种协议', true); return; }
+      const bwEdit = Number(String(body.bandwidth_mbps || '').trim() || 0);
+      if(!(bwEdit >= 1)){ show('请填写带宽（Mbps，必须大于 0）', true); return; }
       const vhttp = Number(body.vhost_http_port || 0), vhttps = Number(body.vhost_https_port || 0);
       if((protos.includes('http') || protos.includes('tcpmux')) && !(vhttp >= 1 && vhttp <= 65535)){ show('开放 http/tcpmux 需先填写 vhost HTTP 端口（frps vhostHTTPPort）', true); syncNodeProtoHint(); return; }
       if(protos.includes('https') && !(vhttps >= 1 && vhttps <= 65535)){ show('开放 https 需先填写 vhost HTTPS 端口（frps vhostHTTPSPort）', true); syncNodeProtoHint(); return; }
@@ -5031,6 +5033,7 @@ function editNode(n){
   const f = document.querySelector('#editNodeForm');
   card.classList.remove('hidden');
   for(const k of ['id','region','name','server_addr','server_port','auth_token','note','bandwidth_mbps','monthly_traffic_gb']) f.elements[k].value = n[k] ?? '';
+  if(!(Number(f.elements.bandwidth_mbps.value || 0) >= 1)) f.elements.bandwidth_mbps.value = '';
   f.elements.active.value = n.active ? '1' : '0';
   const protos = Array.isArray(n.protocols) ? n.protocols : [];
   __editNodePending = Array.isArray(n.vhost_pending) ? n.vhost_pending : [];
@@ -5064,7 +5067,7 @@ function nodeWizardDefault(){
     step: 1,
     draft: {
       region:'', name:'', server_addr:'', server_port:'7000', auth_token:genRandomToken(),
-      bandwidth_mbps:'0', monthly_traffic_gb:'0', expires_at:'', note:'',
+      bandwidth_mbps:'', monthly_traffic_gb:'0', expires_at:'', note:'',
       port_start:'20000', port_end:'20199',
       vhost_http_port:'', vhost_https_port:'',
       protocols:['tcp','udp'], frp_channel:'stable', frp_version:'',
@@ -5099,7 +5102,7 @@ function nodeWizardStep1(d){
   return `<div class="grid">
     <div><label>地区</label><input name="region" value="${esc(d.region)}" placeholder="香港 / 日本 / 美国" required></div>
     <div><label>节点名</label><input name="name" value="${esc(d.name)}" placeholder="hk-1" required></div>
-    <div><label>带宽（Mbps）</label><input name="bandwidth_mbps" type="number" min="0" step="1" value="${esc(d.bandwidth_mbps)}"><span class="muted small">0 表示不限</span></div>
+    <div><label>带宽（Mbps）</label><input name="bandwidth_mbps" type="number" min="1" step="1" required value="${esc(d.bandwidth_mbps)}" placeholder="例如 100"><span class="muted small">服务器带宽，必须填写</span></div>
     <div><label>月流量上限（GB）</label><input name="monthly_traffic_gb" type="number" min="0" step="0.1" value="${esc(d.monthly_traffic_gb)}"><span class="muted small">0 表示不限</span></div>
     <div><label>服务器到期时间</label><input name="expires_at" type="date" value="${esc(d.expires_at)}"><span class="muted small">留空表示不限期</span></div>
     <div><label>备注</label><input name="note" value="${esc(d.note)}" placeholder="线路/机房说明"></div>
@@ -5180,6 +5183,8 @@ function nodeWizardNext(){
   const step = nodeWizard.step;
   if(step === 1){
     if(!String(d.region || '').trim() || !String(d.name || '').trim()){ show('请填写地区与节点名', true); return; }
+    const bw = Number(String(d.bandwidth_mbps || '').trim() || 0);
+    if(!(bw >= 1)){ show('请填写带宽（Mbps，必须大于 0）', true); return; }
   }
   if(step === 2){
     if(!String(d.server_addr || '').trim()){ show('请填写 frps 域名/地址', true); return; }
@@ -5221,6 +5226,8 @@ function buildNodeDeployScript(d){
   if((protos.includes('http') || protos.includes('tcpmux')) && !vhttp){ show('开放 http/tcpmux 需先填写 vhost HTTP 端口（frps vhostHTTPPort）', true); return ''; }
   if(protos.includes('https') && !vhttps){ show('开放 https 需先填写 vhost HTTPS 端口（frps vhostHTTPSPort）', true); return ''; }
   if(!name || !region || !addr || !token || !portStart || !portEnd){ show('请先填写：地区、节点名、frps 域名/地址、frps token、端口范围', true); return ''; }
+  const bwVal = Number(String(d.bandwidth_mbps || '').trim() || 0);
+  if(!(bwVal >= 1)){ show('请填写带宽（Mbps，必须大于 0）', true); return ''; }
   const setupKey = (adminSetupKey || '').trim();
   if(!setupKey){ show('节点密钥获取失败，请刷新页面后重试', true); return ''; }
   const channel = d.frp_channel || 'stable';
