@@ -2700,3 +2700,16 @@ html[data-theme="dark"] .docs-card .docs-body{color:#e2e8f0}
 .node-edit-modal .grid{gap:12px 16px}
 .node-edit-modal .settings-hint,.node-edit-modal .muted.small{font-size:12px}
 @media(max-width:760px){.node-edit-modal{width:100%}.node-edit-modal .grid{grid-template-columns:1fr}}
+
+/* 节点编辑弹窗：压缩高度（输入框、间距、标签、说明文字） */
+.node-edit-modal .grid{gap:8px 12px}
+.node-edit-modal label{margin:0 0 3px;font-size:12px}
+.node-edit-modal input,.node-edit-modal select{min-height:30px;padding:4px 8px;font-size:13px}
+.node-edit-modal .muted.small{font-size:11px;line-height:1.35}
+.node-edit-modal .proto-checks{padding:2px 0;gap:2px 10px}
+.node-edit-modal .proto-check{font-size:12px}
+.node-edit-modal .modal-title{margin-bottom:12px}
+.node-edit-modal .modal-title h2{font-size:16px;margin:0}
+.node-edit-modal .modal-title p{margin:2px 0 0;font-size:12px}
+.node-edit-modal form.grid{margin-top:0}
+@media(max-width:760px){.node-edit-modal .grid{grid-template-columns:1fr}}
