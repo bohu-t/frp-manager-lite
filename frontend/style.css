@@ -2686,3 +2686,11 @@ html[data-theme="dark"] .turnstile-toggle-row{background:#0f172a;border-color:#3
 .docs-faq-item b{display:block;font-size:13.5px;margin-bottom:4px}
 .docs-faq-item p{margin:0;font-size:13px;color:var(--muted,#5b6577)}
 html[data-theme="dark"] .docs-card .docs-body{color:#e2e8f0}
+
+/* ---- 新增节点弹窗向导 ---- */
+.node-wizard{width:min(720px,100%)}
+.node-wizard .hw-steps{margin-bottom:16px}
+.node-wizard .grid{gap:12px 16px}
+.node-wizard .deploy-script-item{margin-top:0}
+.node-wizard .form-actions{justify-content:flex-end;gap:10px;margin-top:16px}
+@media(max-width:760px){.node-wizard{width:100%}.node-wizard .grid{grid-template-columns:1fr}}

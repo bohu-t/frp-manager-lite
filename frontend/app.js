@@ -812,7 +812,7 @@ function appSidebarHtml(kind='dashboard'){
   const layoutItems = isAdmin ? [
     ['admin-dashboard','home','运行总览'],
     ['admin','users','用户管理','users'],
-    ['admin','nodePlus','新增节点','nodes'],
+    ['admin','nodePlus','节点管理','nodes'],
     ['admin','license','套餐','plans'],
     '__finance__',
     '__tickets__',
@@ -1140,7 +1140,7 @@ function setNav(){
     navButton('套餐', 'admin', 'secondary', 'plans'),
     navButton('订单', 'admin', 'secondary', 'orders'),
     navButton('托管', 'admin-hosts', 'secondary'),
-    navButton('新增节点', 'admin', 'secondary', 'nodes'),
+    navButton('节点管理', 'admin', 'secondary', 'nodes'),
     navButton('节点健康', 'admin-health', 'secondary', 'health'),
     navButton('映射监控', 'admin-proxies', 'secondary', 'proxies'),
     navButton('风控', 'admin', 'secondary', 'risk'),
@@ -4497,27 +4497,8 @@ async function loadAdmin(section=currentAdminSection){
       <div><label>备注</label><input name="note"></div>
       <div style="align-self:end"><button>保存修改</button><button type="button" class="secondary" onclick="document.querySelector('#editNodeCard').classList.add('hidden')">取消</button></div>
     </form><p class="muted small">建议 frps 地址填写域名，例如 <code>hk.example.com</code>。后期更换 VPS 时优先改 DNS，用户的 frpc 配置可保持不变。</p></section>
-    <section class="card"><div class="section-title"><h2>${stIcon('nodePlus')}新增节点</h2><p>每个节点独立端口池和 token；填好信息后可直接生成一键部署脚本</p></div><form id="nodeForm" class="grid">
-      <div><label>地区</label><input name="region" placeholder="香港 / 日本 / 美国" required></div>
-      <div><label>节点名</label><input name="name" placeholder="hk-1" required></div>
-      <div><label>frps 域名/地址</label><input name="server_addr" placeholder="hk.example.com" required></div>
-      <div><label>frps bindPort</label><input name="server_port" type="number" value="7000" min="1" max="65535"></div>
-      <div><label>frps token</label><input name="auth_token" id="nodeAuthToken" value="${esc(genRandomToken())}" required><span class="muted small">已随机生成，可直接使用；<button type="button" class="link-btn" onclick="document.querySelector('#nodeAuthToken').value=genRandomToken()">重新生成</button></span></div>
-      <div><label>带宽（Mbps）</label><input name="bandwidth_mbps" type="number" value="0" min="0" step="1"><span class="muted small">0 表示不限</span></div>
-      <div><label>月流量上限（GB）</label><input name="monthly_traffic_gb" type="number" value="0" min="0" step="0.1"><span class="muted small">0 表示不限；用完后该节点停止服务</span></div>
-      <div><label>服务器到期时间</label><input name="expires_at" type="date"><span class="muted small">留空表示不限期</span></div>
-      <div><label>端口起始</label><input name="port_start" type="number" value="20000" min="1" max="65535"></div>
-      <div><label>端口结束</label><input name="port_end" type="number" value="20199" min="1" max="65535"></div>
-      <div><label>vhost HTTP 端口</label><input name="vhost_http_port" type="number" min="0" max="65535" placeholder="可选"><span class="muted small">开放 http/tcpmux 协议时填写</span></div>
-      <div><label>vhost HTTPS 端口</label><input name="vhost_https_port" type="number" min="0" max="65535" placeholder="可选"><span class="muted small">开放 https 协议时填写</span></div>
-      <div><label>开放协议</label><div class="proto-checks" id="nodeFormProtoChecks">${NODE_PROTOCOLS.map(p => `<label class="proto-check"><input type="checkbox" name="proto" value="${p}"${['tcp','udp'].includes(p) ? ' checked' : ''}><span>${p}</span></label>`).join('')}</div><span class="muted small">用户在该节点只能创建已勾选协议的隧道</span></div>
-      <div><label>frp 版本</label><select name="frp_channel" id="nodeFrpChannel"><option value="stable">稳定版（推荐）</option><option value="latest">最新版</option><option value="custom">自定义版本</option></select></div>
-      <div class="hidden" id="nodeFrpVersionWrap"><label>自定义 frp 版本</label><input name="frp_version" placeholder="例如 0.66.0"></div>
-      <div><label>备注</label><input name="note" placeholder="线路/机房说明"></div>
-      <div class="form-actions" style="grid-column:1/-1"><button>创建节点</button></div>
-    </form>
-    <div id="nodeDeployScriptBox" class="deploy-script-item hidden" style="margin-top:14px"><div class="label">一键部署脚本（复制到新节点机器上执行）</div><div class="copy-line"><code class="token deploy-token" id="nodeDeployScriptCmd"></code><button type="button" class="secondary" onclick="copyNodeDeployScript()">复制命令</button></div><p class="muted small">在新节点机器上执行；脚本由当前面板提供，接入参数已预填。</p></div></section>
-    <section class="card" id="nodes"><div class="section-title"><h2>${stIcon('node')}节点列表</h2><p>启用节点优先，剩余端口多的排前面</p></div><table><thead><tr><th>序号</th><th>地区</th><th>节点</th><th>归属</th><th>frps</th><th>版本</th><th>协议</th><th>端口池</th><th>剩余</th><th>状态</th><th>月流量</th><th>备注</th><th>操作</th></tr></thead><tbody>${nodeRows}</tbody></table>${paginationHtml('nodes', nodesPage, (data.nodes || []).length, ADMIN_PAGE_SIZE)}</section>`;
+    <section class="card" id="nodes"><div class="section-title"><div><h2>${stIcon('node')}节点列表</h2><p>启用节点优先，剩余端口多的排前面</p></div><button type="button" onclick="openNodeWizard()">新增节点</button></div><table><thead><tr><th>序号</th><th>地区</th><th>节点</th><th>归属</th><th>frps</th><th>版本</th><th>协议</th><th>端口池</th><th>剩余</th><th>状态</th><th>月流量</th><th>备注</th><th>操作</th></tr></thead><tbody>${nodeRows}</tbody></table>${paginationHtml('nodes', nodesPage, (data.nodes || []).length, ADMIN_PAGE_SIZE)}</section
+  `;
   const plansList = data.plans || [];
   const orderList = data.orders || [];
   window.__fmlPlans = plansList;
@@ -4655,7 +4636,7 @@ async function loadAdmin(section=currentAdminSection){
     </section>
     <section class="card"><div class="section-title"><h2>${stIcon('log')}审计日志</h2><p>最近 80 条关键操作和风控事件</p></div><table><thead><tr><th>序号</th><th>事件</th><th>用户</th><th>端口</th><th>协议</th><th>详情</th><th>时间</th></tr></thead><tbody>${logRows}</tbody></table>${paginationHtml('risk', riskPage, (data.logs || []).length, ADMIN_PAGE_SIZE)}</section>`;
   const sectionHtml = {users: usersHtml, plans: plansHtml, orders: ordersHtml, nodes: nodeHtml, risk: riskHtml}[currentAdminSection] || usersHtml;
-  const sectionTitles = {users:'用户管理', plans:'套餐管理', orders:'订单管理', nodes:'新增节点', risk:'风控审计'};
+  const sectionTitles = {users:'用户管理', plans:'套餐管理', orders:'订单管理', nodes:'节点管理', risk:'风控审计'};
   app.innerHTML = appLayoutHtml(sectionHtml, currentAdminSection, sectionTitles[currentAdminSection] || '管理台');
   const adminUserFilterForm = document.querySelector('#adminUserFilterForm');
   if(adminUserFilterForm){
@@ -4692,19 +4673,6 @@ async function loadAdmin(section=currentAdminSection){
       }catch(err){ show(err.message, true); }
     };
   }
-  const nodeForm = document.querySelector('#nodeForm');
-  if(nodeForm){
-    nodeForm.onsubmit = (e) => {
-      e.preventDefault();
-      // 不再直接建节点：根据表单生成一键部署脚本，用户在节点机上执行后节点才会接入。
-      genNodeDeployScript();
-    };
-  }
-  const nodeFrpChannel = document.querySelector('#nodeFrpChannel');
-  if(nodeFrpChannel) nodeFrpChannel.onchange = () => {
-    const wrap = document.querySelector('#nodeFrpVersionWrap');
-    if(wrap) wrap.classList.toggle('hidden', nodeFrpChannel.value !== 'custom');
-  };
   const editNodeForm = document.querySelector('#editNodeForm');
   if(editNodeForm){
     editNodeForm.onsubmit = async (e) => {
@@ -5088,75 +5056,197 @@ function genRandomToken(len){
   for(let i=0;i<n;i++) out += chars[bytes[i] % chars.length];
   return out;
 }
-function genNodeDeployScript(){
-  const form = document.querySelector('#nodeForm');
-  if(!form) return;
-  const fd = new FormData(form);
-  const name = String(fd.get('name') || '').trim();
-  const region = String(fd.get('region') || '').trim();
-  const addr = String(fd.get('server_addr') || '').trim();
-  const bind = String(fd.get('server_port') || '').trim() || '7000';
-  const token = String(fd.get('auth_token') || '').trim();
-  const portStart = String(fd.get('port_start') || '').trim();
-  const portEnd = String(fd.get('port_end') || '').trim();
-  const vhttp = Number(String(fd.get('vhost_http_port') || '0').trim() || 0);
-  const vhttps = Number(String(fd.get('vhost_https_port') || '0').trim() || 0);
-  if((vhttp && !(vhttp >= 1 && vhttp <= 65535)) || (vhttps && !(vhttps >= 1 && vhttps <= 65535))){
-    show('vhost 端口必须在 1-65535 之间', true); return;
+/* ---- 新增节点弹窗分步向导 ---- */
+let nodeWizard = null;
+const NODE_WIZARD_STEPS = ['基本信息','接入与端口','协议与版本','生成脚本'];
+function nodeWizardDefault(){
+  return {
+    step: 1,
+    draft: {
+      region:'', name:'', server_addr:'', server_port:'7000', auth_token:genRandomToken(),
+      bandwidth_mbps:'0', monthly_traffic_gb:'0', expires_at:'', note:'',
+      port_start:'20000', port_end:'20199',
+      vhost_http_port:'', vhost_https_port:'',
+      protocols:['tcp','udp'], frp_channel:'stable', frp_version:'',
+    },
+    script:'',
+  };
+}
+function nodeWizardField(key){
+  const el = document.querySelector(`#nodeWizard [name="${key}"]`);
+  if(!el) return nodeWizard.draft[key] ?? '';
+  return el.value;
+}
+function nodeWizardCollect(){
+  const scope = document.querySelector('#nodeWizard');
+  if(!scope) return;
+  const d = nodeWizard.draft;
+  scope.querySelectorAll('[name]').forEach(el => {
+    if(el.type === 'checkbox') return;
+    d[el.name] = el.value;
+  });
+  const boxes = scope.querySelectorAll('input[name="proto"]');
+  if(boxes.length) d.protocols = Array.from(boxes).filter(cb => cb.checked).map(cb => cb.value).filter(p => NODE_PROTOCOLS.includes(p));
+}
+function nodeWizardStepper(){
+  return `<div class="hw-steps">${NODE_WIZARD_STEPS.map((label, i) => {
+    const n = i + 1;
+    const state = n < nodeWizard.step ? ' done' : (n === nodeWizard.step ? ' active' : '');
+    return `<div class="hw-step${state}"><span>${n < nodeWizard.step ? '✓' : n}</span><b>${esc(label)}</b></div>`;
+  }).join('')}</div>`;
+}
+function nodeWizardStep1(d){
+  return `<div class="grid">
+    <div><label>地区</label><input name="region" value="${esc(d.region)}" placeholder="香港 / 日本 / 美国" required></div>
+    <div><label>节点名</label><input name="name" value="${esc(d.name)}" placeholder="hk-1" required></div>
+    <div><label>带宽（Mbps）</label><input name="bandwidth_mbps" type="number" min="0" step="1" value="${esc(d.bandwidth_mbps)}"><span class="muted small">0 表示不限</span></div>
+    <div><label>月流量上限（GB）</label><input name="monthly_traffic_gb" type="number" min="0" step="0.1" value="${esc(d.monthly_traffic_gb)}"><span class="muted small">0 表示不限</span></div>
+    <div><label>服务器到期时间</label><input name="expires_at" type="date" value="${esc(d.expires_at)}"><span class="muted small">留空表示不限期</span></div>
+    <div><label>备注</label><input name="note" value="${esc(d.note)}" placeholder="线路/机房说明"></div>
+  </div>`;
+}
+function nodeWizardStep2(d){
+  return `<div class="grid">
+    <div><label>frps 域名/地址</label><input name="server_addr" value="${esc(d.server_addr)}" placeholder="hk.example.com" required></div>
+    <div><label>frps bindPort</label><input name="server_port" type="number" value="${esc(d.server_port)}" min="1" max="65535"></div>
+    <div><label>frps token</label><input name="auth_token" id="nodeWizardToken" value="${esc(d.auth_token)}" required><span class="muted small">已随机生成，可直接使用；<button type="button" class="link-btn" onclick="document.querySelector('#nodeWizardToken').value=genRandomToken()">重新生成</button></span></div>
+    <div><label>端口起始</label><input name="port_start" type="number" value="${esc(d.port_start)}" min="1" max="65535"></div>
+    <div><label>端口结束</label><input name="port_end" type="number" value="${esc(d.port_end)}" min="1" max="65535"></div>
+  </div>`;
+}
+function nodeWizardStep3(d){
+  const checked = d.protocols || [];
+  return `<div class="grid">
+    <div style="grid-column:1/-1"><label>开放协议</label><div class="proto-checks" id="nodeFormProtoChecks">${NODE_PROTOCOLS.map(p => `<label class="proto-check"><input type="checkbox" name="proto" value="${p}"${checked.includes(p) ? ' checked' : ''}><span>${p}</span></label>`).join('')}</div><span class="muted small">用户在该节点只能创建已勾选协议的隧道</span></div>
+    <div><label>vhost HTTP 端口</label><input name="vhost_http_port" type="number" min="0" max="65535" placeholder="可选" value="${esc(d.vhost_http_port)}"><span class="muted small">开放 http/tcpmux 协议时填写</span></div>
+    <div><label>vhost HTTPS 端口</label><input name="vhost_https_port" type="number" min="0" max="65535" placeholder="可选" value="${esc(d.vhost_https_port)}"><span class="muted small">开放 https 协议时填写</span></div>
+    <div><label>frp 版本</label><select name="frp_channel"><option value="stable"${d.frp_channel === 'stable' ? ' selected' : ''}>稳定版（推荐）</option><option value="latest"${d.frp_channel === 'latest' ? ' selected' : ''}>最新版</option><option value="custom"${d.frp_channel === 'custom' ? ' selected' : ''}>自定义版本</option></select></div>
+    <div><label>自定义 frp 版本</label><input name="frp_version" value="${esc(d.frp_version)}" placeholder="例如 0.66.0"></div>
+  </div>`;
+}
+function nodeWizardStep4(){
+  return `<div class="deploy-script-item"><div class="label">一键部署脚本（复制到新节点机器上执行）</div>
+    <div class="copy-line"><code class="token deploy-token" id="nodeWizardCmd"></code><button type="button" class="secondary" onclick="copyNodeWizardScript()">复制命令</button></div>
+    <p class="muted small">在新节点机器上执行；脚本由当前面板提供，接入参数已预填。</p></div>`;
+}
+function renderNodeWizard(){
+  const old = document.querySelector('#nodeWizardModal');
+  if(old) old.remove();
+  if(!nodeWizard) return;
+  const d = nodeWizard.draft;
+  const step = nodeWizard.step;
+  const body = step === 1 ? nodeWizardStep1(d) : (step === 2 ? nodeWizardStep2(d) : (step === 3 ? nodeWizardStep3(d) : nodeWizardStep4()));
+  document.body.insertAdjacentHTML('beforeend', `<div class="modal-backdrop modal-center" id="nodeWizardModal" role="dialog" aria-modal="true" onclick="if(event.target===this)closeNodeWizard()">
+    <section class="modal-page card node-wizard" id="nodeWizard">
+      <div class="section-title modal-title"><div><h2>新增节点</h2><p>每个节点独立端口池和 token，填完信息后生成一键部署脚本</p></div><button type="button" class="secondary modal-close" onclick="closeNodeWizard()">关闭 ×</button></div>
+      ${nodeWizardStepper()}
+      <form id="nodeWizardForm" novalidate>${body}
+        <div class="form-actions" style="margin-top:16px">
+          ${step > 1 && step < 4 ? '<button type="button" class="secondary" onclick="nodeWizardPrev()">上一步</button>' : ''}
+          ${step < 4 ? '<button type="button" onclick="nodeWizardNext()">下一步</button>' : ''}
+          ${step === 4 ? '<button type="button" class="secondary" onclick="copyNodeWizardScript()">复制命令</button><button type="button" onclick="closeNodeWizard()">完成</button>' : ''}
+        </div>
+      </form>
+    </section>
+  </div>`);
+  const form = document.querySelector('#nodeWizardForm');
+  if(form){ form.onsubmit = (e) => { e.preventDefault(); if(step < 4) nodeWizardNext(); }; }
+  if(step === 4){ const c = document.querySelector('#nodeWizardCmd'); if(c) c.textContent = nodeWizard.script || ''; }
+  if(step === 3){
+    const sel = document.querySelector('#nodeWizard [name="frp_channel"]');
+    const wrap = document.querySelector('#nodeWizard [name="frp_version"]');
+    const sync = () => { const ver = document.querySelector('#nodeWizard [name="frp_version"]'); if(ver) ver.disabled = (sel && sel.value !== 'custom'); };
+    if(sel) sel.onchange = sync;
+    sync();
   }
+}
+function openNodeWizard(){
+  nodeWizard = nodeWizardDefault();
+  renderNodeWizard();
+}
+function closeNodeWizard(){
+  nodeWizard = null;
+  const el = document.querySelector('#nodeWizardModal');
+  if(el) el.remove();
+}
+function nodeWizardPrev(){
+  nodeWizardCollect();
+  if(nodeWizard.step > 1) nodeWizard.step--;
+  renderNodeWizard();
+}
+function nodeWizardNext(){
+  nodeWizardCollect();
+  const d = nodeWizard.draft;
+  const step = nodeWizard.step;
+  if(step === 1){
+    if(!String(d.region || '').trim() || !String(d.name || '').trim()){ show('请填写地区与节点名', true); return; }
+  }
+  if(step === 2){
+    if(!String(d.server_addr || '').trim()){ show('请填写 frps 域名/地址', true); return; }
+    if(!String(d.auth_token || '').trim()){ show('请填写 frps token', true); return; }
+    if(!String(d.port_start || '').trim() || !String(d.port_end || '').trim()){ show('请填写端口范围', true); return; }
+  }
+  if(step === 3){
+    const protos = d.protocols || [];
+    const vhttp = Number(d.vhost_http_port || 0), vhttps = Number(d.vhost_https_port || 0);
+    if(!protos.length){ show('至少开放一种协议', true); return; }
+    if((protos.includes('http') || protos.includes('tcpmux')) && !vhttp){ show('开放 http/tcpmux 需先填写 vhost HTTP 端口（frps vhostHTTPPort）', true); return; }
+    if(protos.includes('https') && !vhttps){ show('开放 https 需先填写 vhost HTTPS 端口（frps vhostHTTPSPort）', true); return; }
+    if(d.frp_channel === 'custom' && !String(d.frp_version || '').trim()){ show('请填写自定义 frp 版本号', true); return; }
+  }
+  if(step >= 4) return;
+  nodeWizard.step++;
+  if(nodeWizard.step === 4){
+    const cmd = buildNodeDeployScript(d);
+    if(!cmd) return;
+    nodeWizard.script = cmd;
+  }
+  renderNodeWizard();
+}
+function buildNodeDeployScript(d){
+  const name = String(d.name || '').trim(), region = String(d.region || '').trim(), addr = String(d.server_addr || '').trim();
+  const bind = String(d.server_port || '').trim() || '7000';
+  const token = String(d.auth_token || '').trim();
+  const portStart = String(d.port_start || '').trim(), portEnd = String(d.port_end || '').trim();
+  const vhttp = Number(String(d.vhost_http_port || '0').trim() || 0);
+  const vhttps = Number(String(d.vhost_https_port || '0').trim() || 0);
+  if((vhttp && !(vhttp >= 1 && vhttp <= 65535)) || (vhttps && !(vhttps >= 1 && vhttps <= 65535))){ show('vhost 端口必须在 1-65535 之间', true); return ''; }
   const bindNum = Number(bind || 0);
-  if((vhttp && vhttp === bindNum) || (vhttps && vhttps === bindNum)){
-    show('vhost 端口不能与 frps bindPort 相同', true); return;
-  }
-  if(vhttp && vhttps && vhttp === vhttps){
-    show('vhost HTTP 与 HTTPS 端口不能相同', true); return;
-  }
-  const portStartNum = Number(portStart || 0), portEndNum = Number(portEnd || 0);
-  if((vhttp && portStartNum <= vhttp && vhttp <= portEndNum) || (vhttps && portStartNum <= vhttps && vhttps <= portEndNum)){
-    show('vhost 端口不能落在用户端口池范围内', true); return;
-  }
-  const protos = Array.from(form.querySelectorAll('input[name="proto"]:checked')).map(cb => cb.value).filter(p => NODE_PROTOCOLS.includes(p));
-  if(!protos.length){ show('至少开放一种协议', true); return; }
-  if((protos.includes('http') || protos.includes('tcpmux')) && !vhttp){ show('开放 http/tcpmux 需先填写 vhost HTTP 端口（frps vhostHTTPPort）', true); return; }
-  if(protos.includes('https') && !vhttps){ show('开放 https 需先填写 vhost HTTPS 端口（frps vhostHTTPSPort）', true); return; }
-  if(!name || !region || !addr || !token || !portStart || !portEnd){
-    show('请先填写：地区、节点名、frps 域名/地址、frps token、端口范围', true); return;
-  }
+  if((vhttp && vhttp === bindNum) || (vhttps && vhttps === bindNum)){ show('vhost 端口不能与 frps bindPort 相同', true); return ''; }
+  if(vhttp && vhttps && vhttp === vhttps){ show('vhost HTTP 与 HTTPS 端口不能相同', true); return ''; }
+  const psNum = Number(portStart || 0), peNum = Number(portEnd || 0);
+  if((vhttp && psNum <= vhttp && vhttp <= peNum) || (vhttps && psNum <= vhttps && vhttps <= peNum)){ show('vhost 端口不能落在用户端口池范围内', true); return ''; }
+  const protos = (d.protocols || []).filter(p => NODE_PROTOCOLS.includes(p));
+  if(!protos.length){ show('至少开放一种协议', true); return ''; }
+  if((protos.includes('http') || protos.includes('tcpmux')) && !vhttp){ show('开放 http/tcpmux 需先填写 vhost HTTP 端口（frps vhostHTTPPort）', true); return ''; }
+  if(protos.includes('https') && !vhttps){ show('开放 https 需先填写 vhost HTTPS 端口（frps vhostHTTPSPort）', true); return ''; }
+  if(!name || !region || !addr || !token || !portStart || !portEnd){ show('请先填写：地区、节点名、frps 域名/地址、frps token、端口范围', true); return ''; }
   const setupKey = (adminSetupKey || '').trim();
-  if(!setupKey){ show('节点密钥获取失败，请刷新页面后重试', true); return; }
-  const channel = (document.querySelector('#nodeFrpChannel') || {}).value || 'stable';
-  const customVer = String((document.querySelector('#nodeFrpVersionWrap input') || {}).value || '').trim();
+  if(!setupKey){ show('节点密钥获取失败，请刷新页面后重试', true); return ''; }
+  const channel = d.frp_channel || 'stable';
+  const customVer = String(d.frp_version || '').trim();
   const env = [
-    `PANEL_URL=${shellQuote(location.origin)}`,
-    `SETUP_KEY=${shellQuote(setupKey)}`,
-    `NODE_NAME=${shellQuote(name)}`,
-    `REGION=${shellQuote(region)}`,
-    `SERVER_IP=${shellQuote(addr)}`,
-    `FRPS_BIND_PORT=${shellQuote(bind)}`,
-    `FRPS_TOKEN=${shellQuote(token)}`,
-    `PORT_START=${shellQuote(portStart)}`,
-    `PORT_END=${shellQuote(portEnd)}`,
-    `BANDWIDTH_MBPS=${shellQuote(String(fd.get('bandwidth_mbps') || '0').trim() || '0')}`,
-    `NOTE=${shellQuote(String(fd.get('note') || '').trim())}`,
+    `PANEL_URL=${shellQuote(location.origin)}`, `SETUP_KEY=${shellQuote(setupKey)}`,
+    `NODE_NAME=${shellQuote(name)}`, `REGION=${shellQuote(region)}`,
+    `SERVER_IP=${shellQuote(addr)}`, `FRPS_BIND_PORT=${shellQuote(bind)}`,
+    `FRPS_TOKEN=${shellQuote(token)}`, `PORT_START=${shellQuote(portStart)}`, `PORT_END=${shellQuote(portEnd)}`,
+    `BANDWIDTH_MBPS=${shellQuote(String(d.bandwidth_mbps || '0').trim() || '0')}`,
+    `NOTE=${shellQuote(String(d.note || '').trim())}`,
   ];
   env.push(`PROTOCOLS=${shellQuote(JSON.stringify(protos))}`);
   if(vhttp) env.push(`VHOST_HTTP_PORT=${shellQuote(String(vhttp))}`);
   if(vhttps) env.push(`VHOST_HTTPS_PORT=${shellQuote(String(vhttps))}`);
   if(channel === 'latest') env.push('FRP_CHANNEL=latest');
   else if(channel === 'custom'){
-    if(!customVer){ show('请填写自定义 frp 版本号', true); return; }
+    if(!customVer){ show('请填写自定义 frp 版本号', true); return ''; }
     env.push(`FRP_VERSION=${shellQuote(customVer)}`);
   } else env.push('FRP_CHANNEL=stable');
-  const cmd = `${env.join(' ')} bash <(curl -fsSL ${location.origin}${NODE_INSTALL_SCRIPT_URL})`;
-  const box = document.querySelector('#nodeDeployScriptBox');
-  const codeEl = document.querySelector('#nodeDeployScriptCmd');
-  if(codeEl) codeEl.textContent = cmd;
-  if(box){ box.classList.remove('hidden'); box.scrollIntoView({behavior:'smooth', block:'nearest'}); }
+  return `${env.join(' ')} bash <(curl -fsSL ${location.origin}${NODE_INSTALL_SCRIPT_URL})`;
 }
-function copyNodeDeployScript(){
-  const el = document.querySelector('#nodeDeployScriptCmd');
-  const cmd = el ? el.textContent.trim() : '';
-  if(!cmd){ show('请先填好信息并点「创建节点」生成脚本', true); return; }
+function copyNodeWizardScript(){
+  const el = document.querySelector('#nodeWizardCmd');
+  const cmd = (el && el.textContent.trim()) || (nodeWizard && nodeWizard.script) || '';
+  if(!cmd){ show('请先生成脚本', true); return; }
   copyText(cmd);
 }
 
