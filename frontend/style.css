@@ -2730,3 +2730,11 @@ html[data-theme="dark"] .docs-card .docs-body{color:#e2e8f0}
 .frpc-version-row{display:flex;align-items:center;gap:8px;margin:8px 0 4px}
 .frpc-version-row label{margin:0;font-size:12px;color:var(--muted);white-space:nowrap}
 .frpc-version-row input{flex:1;min-width:0;min-height:32px;padding:5px 8px;font-size:13px}
+
+/* 支付成功后：frpc 安装引导弹窗 */
+.frpc-install-card{width:min(640px,100%)}
+.frpc-install-cmd{margin-top:4px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:#f8fafc;overflow-x:auto}
+.frpc-install-cmd code{display:block;white-space:pre-wrap;word-break:break-all;font-size:12px;line-height:1.6;background:transparent;border:0;padding:0;color:#1e293b}
+:root[data-theme="dark"] .frpc-install-cmd{background:#0f172a;border-color:#334155}
+:root[data-theme="dark"] .frpc-install-cmd code{color:#cbd5e1}
+@media(max-width:760px){.frpc-install-card{width:100%}}

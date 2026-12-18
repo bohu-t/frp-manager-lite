@@ -6182,6 +6182,10 @@ def create_order(user: sqlite3.Row, plan_id: int, provider: str = "", node_id: i
     payload = order_public(row)
     payload["balance"] = balance
     payload["tunnels"] = created_tunnels
+    try:
+        payload["user_plan_id"] = int(new_plan_row["id"]) if new_plan_row else 0
+    except Exception:
+        payload["user_plan_id"] = 0
     return True, ("购买成功，已叠加到原套餐" if provision_msg == "已叠加到原套餐" else "购买成功，套餐已开通"), payload
 
 

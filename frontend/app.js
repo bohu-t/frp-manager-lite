@@ -3174,6 +3174,7 @@ async function nnPay(){
       const dupNames = named.map(t => String(t.name).trim()).filter((n, i, arr) => arr.indexOf(n) !== i);
       if(dupNames.length){ fail(`隧道名称「${dupNames[0]}」重复，请更换`); return; }
       const tunnels = named.map(t => ({name:String(t.name).trim(), proxy_type:t.proxy_type, local_ip:String(t.local_ip || '127.0.0.1').trim() || '127.0.0.1', local_port:Number(t.local_port), remote_port:Number(t.remote_port || 0), custom_domains:String(t.custom_domains || '').trim(), secret_key:String(t.secret_key || '').trim()}));
+      const paidRegion = nnState.region, paidPlanId = nnState.planId;
       const r = await api('/api/user/orders', {method:'POST', body:{plan_id:nnState.planId, node_id:nnState.nodeId, tunnels}});
       nnPayClose();
       nnState = { region:'', nodeId:0, planId:0, ports:[], tunnels:[] };
@@ -3181,6 +3182,7 @@ async function nnPay(){
       const generated = (r.order && r.order.tunnels || []).filter(t => ['stcp','xtcp'].includes(t.proxy_type));
       if(generated.length) await appAlert(generated.map(t => `${t.name}：${t.secret_key}`).join('\n'), {title:'访问密钥，请保存'});
       show(r.message || '开通成功');
+      openFrpcInstallGuide(paidRegion, node.name, plan.name, r.order || {});
     }catch(err){
       const hint = document.querySelector('#nnPayHint');
       if(hint){ hint.textContent = err.message || '支付失败'; hint.className = 'bad small'; }
@@ -3192,6 +3194,42 @@ async function nnPay(){
 
 function nnPayClose(){
   const el = document.querySelector('#nnPayModal');
+  if(el) el.remove();
+}
+
+/* 支付成功后的安装引导：给出 frpc 安装命令，可立即复制安装，也可关掉稍后在「配置下载」里再装 */
+function openFrpcInstallGuide(region, nodeName, planName, order){
+  const user = currentUser || {};
+  const baseUrl = userDeployScriptUrl(user);
+  if(!baseUrl) return;
+  const orderNo = String((order && order.order_no) || '');
+  // 如能定位到刚开通的实例（user_plan id），把 plan_id 带进安装参数，agent 只同步该实例
+  let planId = Number((order && (order.user_plan_id || order.up_id)) || 0);
+  const url = baseUrl + (planId ? '&plan_id=' + encodeURIComponent(planId) : '');
+  const cmd = `curl -fsSL '${url}' | sudo bash`;
+  const old = document.querySelector('#frpcInstallModal');
+  if(old) old.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div class="modal-backdrop modal-center" id="frpcInstallModal" role="dialog" aria-modal="true" onclick="if(event.target===this)closeFrpcInstallGuide()">
+    <section class="modal-page card frpc-install-card">
+      <div class="section-title modal-title"><div><h2>安装 frpc</h2><p>${esc([region, nodeName, planName].filter(Boolean).join(' · '))}</p></div></div>
+      <div class="frpc-install-cmd"><code id="frpcInstallCmd">${esc(cmd)}</code></div>
+      <div class="form-actions" style="justify-content:flex-end;gap:10px;margin-top:14px">
+        <button type="button" class="secondary" onclick="closeFrpcInstallGuide()">稍后</button>
+        <button type="button" onclick="copyFrpcInstallCmd()">复制命令</button>
+      </div>
+    </section>
+  </div>`);
+  if(orderNo) window.__frpcInstallOrderNo = orderNo;
+}
+function copyFrpcInstallCmd(){
+  const el = document.querySelector('#frpcInstallCmd');
+  const cmd = el ? el.textContent.trim() : '';
+  if(!cmd) return;
+  copyText(cmd);
+  closeFrpcInstallGuide();
+}
+function closeFrpcInstallGuide(){
+  const el = document.querySelector('#frpcInstallModal');
   if(el) el.remove();
 }
 
