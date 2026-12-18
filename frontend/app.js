@@ -2859,9 +2859,9 @@ function renderNewNode(){
     </div>`;
 
   const visibleRegions = regionNames.filter(name => (regions[name] || []).some(nodeMatch));
-  const totalMatched = nodes.filter(nodeMatch).length;
+  const totalRegions = visibleRegions.length;
   const regionTabs = `<div class="nn-tabs">
-    <button type="button" class="nn-tab${!nnState.region ? ' active' : ''}" onclick="nnPickRegion('')">全部 <b>${totalMatched}</b></button>
+    <button type="button" class="nn-tab${!nnState.region ? ' active' : ''}" onclick="nnPickRegion('')">全部 <b>${totalRegions}</b> 个地区</button>
     ${visibleRegions.map(name => `<button type="button" class="nn-tab${nnState.region === name ? ' active' : ''}" onclick="nnPickRegion('${esc(name)}')">${esc(regionLabel(name).replace(/[【】]/g, ''))} <b>${(regions[name] || []).filter(nodeMatch).length}</b></button>`).join('')}
   </div>`;
   const step1 = `<div class="nn-region-chips">${visibleRegions.map(name => {
@@ -2884,8 +2884,8 @@ function renderNewNode(){
     if(nnFilter.sort === 'price-desc') return [...list].sort((a, b) => (nodePrice(b) ?? -1) - (nodePrice(a) ?? -1));
     return list;
   };
-  const regionNodes = sortNodes((nnState.region ? (regions[nnState.region] || []) : nodes).filter(nodeMatch));
-  const step2 = !regionNodes.length ? emptyHint('该条件下暂无可用实例') : `<div class="nn-node-cards">${regionNodes.map(n => {
+  const regionNodes = sortNodes((nnState.region ? (regions[nnState.region] || []) : []).filter(nodeMatch));
+  const step2 = !nnState.region ? emptyHint('请先选择地区，随后会显示该地区的实例') : (!regionNodes.length ? emptyHint('该条件下暂无可用实例') : `<div class="nn-node-cards">${regionNodes.map(n => {
     const active = Number(nnState.nodeId) === Number(n.id);
     const online = !!n.auth_port_ok;
     const exceeded = !!n.traffic_exceeded;
@@ -2916,7 +2916,7 @@ function renderNewNode(){
       </span>
       <span class="nn-warn-bar"><span class="nn-warn-mark">⚠</span><span class="nn-warn-sep"></span><b>${esc(note || '合理使用严禁一切非法业务')}</b></span>
     </button>`;
-  }).join('') || emptyHint('该地区暂无可用实例')}</div>`;
+  }).join('') || emptyHint('该地区暂无可用实例')}</div>`);
 
   const nodePlans = (nnState.nodeId ? nnPlansFor(nnState.nodeId) : []).filter(p => {
     const price = Number(p.price || 0);
@@ -3048,7 +3048,7 @@ function renderNewNode(){
       <section class="card nn-block nn-col-left">
         <div class="nn-block-head">
           ${stepPill(2)}
-          <div class="nn-head-copy"><h2>选择实例</h2><p>${(nnState.region ? esc(regionLabel(nnState.region)) : '全部地区') + ' · ' + regionNodes.length + ' 个实例'}</p></div>
+          <div class="nn-head-copy"><h2>选择实例</h2><p>${nnState.region ? esc(regionLabel(nnState.region)) + ' · ' + regionNodes.length + ' 个实例' : '请先选择地区'}</p></div>
         </div>
         <div class="nn-col-scroll">${step2}</div>
       </section>
