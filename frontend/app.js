@@ -2885,7 +2885,7 @@ function renderNewNode(){
     return list;
   };
   const regionNodes = sortNodes((nnState.region ? (regions[nnState.region] || []) : []).filter(nodeMatch));
-  const step2 = !nnState.region ? emptyHint('请先选择地区，随后会显示该地区的实例') : (!regionNodes.length ? emptyHint('该条件下暂无可用实例') : `<div class="nn-node-cards">${regionNodes.map(n => {
+  const step2 = !nnState.region ? '' : (!regionNodes.length ? emptyHint('该条件下暂无可用实例') : `<div class="nn-node-cards">${regionNodes.map(n => {
     const active = Number(nnState.nodeId) === Number(n.id);
     const online = !!n.auth_port_ok;
     const exceeded = !!n.traffic_exceeded;
@@ -2950,7 +2950,7 @@ function renderNewNode(){
       <span class="nn-plan-foot">${hasQuota && !isTraffic ? '含流量额度' : (isTraffic ? '用完即止' : '不限流量')}</span>
     </button>`;
   }).join('') || emptyHint('该实例暂无可购买套餐');
-  const step3 = !nnState.nodeId ? emptyHint('请先选择实例，随后会显示该实例可购买的套餐') : `<div class="nn-plan-cards">${planCards}</div>`;
+  const step3 = !nnState.nodeId ? '' : `<div class="nn-plan-cards">${planCards}</div>`;
 
   const chosenPlan = plans.find(p => Number(p.id) === Number(nnState.planId));
   const chosenNode = nodes.find(n => Number(n.id) === Number(nnState.nodeId));
@@ -2970,7 +2970,7 @@ function renderNewNode(){
       <button type="button" class="node-action node-action-danger" onclick="nnTunnelRemove(${i})">删除</button>
     </div>`;
   }).join('');
-  const step4 = !nnState.planId ? emptyHint('请先选择套餐，随后可预分配端口并创建隧道') : `<div class="nn-tunnel-wrap">
+  const step4 = !nnState.planId ? '' : `<div class="nn-tunnel-wrap">
       <p class="muted small">公网端口已按套餐预分配，开通后立即生效。可先配置需要映射的本地服务，最多 ${maxTunnels} 条。</p>
       <div class="nn-tunnel-list">${tunnelRows}</div>
       <button type="button" class="secondary" ${(nnState.tunnels || []).length >= maxTunnels ? 'disabled' : ''} onclick="nnTunnelAdd()">+ 添加隧道</button>
@@ -3048,7 +3048,7 @@ function renderNewNode(){
       <section class="card nn-block nn-col-left">
         <div class="nn-block-head">
           ${stepPill(2)}
-          <div class="nn-head-copy"><h2>选择实例</h2><p>${nnState.region ? esc(regionLabel(nnState.region)) + ' · ' + regionNodes.length + ' 个实例' : '请先选择地区'}</p></div>
+          <div class="nn-head-copy"><h2>选择实例</h2><p>${nnState.region ? esc(regionLabel(nnState.region)) + ' · ' + regionNodes.length + ' 个实例' : ''}</p></div>
         </div>
         <div class="nn-col-scroll">${step2}</div>
       </section>
