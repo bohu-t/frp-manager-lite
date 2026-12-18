@@ -152,6 +152,15 @@ def fmt_time(ts: int | None) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
 
 
+def node_name_valid(name: str) -> bool:
+    """节点显示名：允许中文/字母/数字/常见符号，拦截控制字符与路径/引号类危险字符。"""
+    if not name or len(name) > 40:
+        return False
+    if any(ord(ch) < 32 or ch in "\/':\"`" for ch in name):
+        return False
+    return True
+
+
 def row_val(row: sqlite3.Row, key: str, default: Any = "") -> Any:
     """Safe Row access — sqlite3.Row lacks .get() on some Python builds."""
     return row[key] if key in row.keys() else default
@@ -7016,8 +7025,8 @@ class Handler(BaseHTTPRequestHandler):
             bandwidth_mbps = int(data.get("bandwidth_mbps", 0) or 0)
             if bandwidth_mbps < 1:
                 raise ValueError("请填写带宽（Mbps，必须大于 0）")
-            if not name or not name.replace("_", "").replace("-", "").isalnum():
-                raise ValueError("节点名称只能包含字母、数字、下划线、短横线")
+            if not node_name_valid(name):
+                raise ValueError("节点名称不合法（长度 1-40，不能包含控制字符、斜杠或引号）")
             if not server_addr:
                 raise ValueError("server_addr 不能为空")
             if len(auth_token) < 6:
@@ -9941,8 +9950,8 @@ class Handler(BaseHTTPRequestHandler):
             expires_at = parse_date_epoch(str(data.get("expires_at", "")).strip())
             if len(region) > 40:
                 raise ValueError("地区名称太长")
-            if not name or len(name) > 40 or not name.replace("_", "").replace("-", "").isalnum():
-                raise ValueError("节点名称只能包含字母、数字、下划线、短横线，长度 1-40")
+            if not node_name_valid(name):
+                raise ValueError("节点名称不合法（长度 1-40，不能包含控制字符、斜杠或引号）")
             if not server_addr:
                 raise ValueError("frps 地址不能为空")
             if not (1 <= server_port <= 65535):
@@ -10015,8 +10024,8 @@ class Handler(BaseHTTPRequestHandler):
             active = 1 if str(data.get("active", "1")) in ("1", "true", "True", "on", "yes") else 0
             if len(region) > 40:
                 raise ValueError("地区名称太长")
-            if not name or len(name) > 40 or not name.replace("_", "").replace("-", "").isalnum():
-                raise ValueError("节点名称只能包含字母、数字、下划线、短横线，长度 1-40")
+            if not node_name_valid(name):
+                raise ValueError("节点名称不合法（长度 1-40，不能包含控制字符、斜杠或引号）")
             if not server_addr:
                 raise ValueError("frps 域名/地址不能为空")
             if not (1 <= server_port <= 65535):
