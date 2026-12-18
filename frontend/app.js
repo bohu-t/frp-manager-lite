@@ -3033,7 +3033,7 @@ function renderNewNode(){
     const domain = ["http","https","tcpmux"].includes(t.proxy_type);
     const secret = ["stcp","xtcp"].includes(t.proxy_type);
     return `<div class="nn-tunnel-row">
-      <label class="nn-field"><span>隧道名称</span><input value="${esc(t.name || '')}" maxlength="40" oninput="nnTunnelSet(${i},'name',this.value);setTunnelNameHint(this,'nnTunnelNameHint'+${i})"><span id="nnTunnelNameHint${i}" class="small hidden" style="color:#dc2626"></span></label>
+      <label class="nn-field"><span>隧道名称</span><input value="${esc(t.name || '')}" maxlength="40" oninput="nnTunnelSet(${i},'name',this.value);setTunnelNameHint(this,'nnTunnelNameHint'+${i},(window.__nnData&&window.__nnData.nodes||[]).find(x=>Number(x.id)===Number(nnState.nodeId))?.tunnel_names||[])"><span id="nnTunnelNameHint${i}" class="small hidden" style="color:#dc2626"></span></label>
       <label class="nn-field"><span>协议</span><select onchange="nnTunnelSet(${i},'proxy_type',this.value)">${(nnAllowedProtocols() || ['tcp','udp']).map(pt => `<option value="${pt}"${t.proxy_type === pt ? ' selected' : ''}>${pt.toUpperCase()}</option>`).join('')}</select></label>
       <label class="nn-field"><span>本地地址</span><input value="${esc(t.local_ip || '127.0.0.1')}" maxlength="60" placeholder="127.0.0.1" oninput="nnTunnelSet(${i},'local_ip',this.value)"></label>
       <label class="nn-field"><span>本地端口</span><input type="number" min="1" max="65535" value="${Number(t.local_port || 0)}" oninput="nnTunnelSet(${i},'local_port',this.value)"></label>
@@ -3245,6 +3245,11 @@ async function nnPay(){
       for(const t of named){
         const bad = tunnelNameBadChars(t.name);
         if(bad.length){ fail(`隧道名称「${String(t.name).trim()}」包含不可用符号：${bad.join(' ')}（仅支持字母、数字、下划线、短横线）`); return; }
+      }
+      const takenHere = ((window.__nnData && window.__nnData.nodes || []).find(x => Number(x.id) === Number(nnState.nodeId)) || {}).tunnel_names || [];
+      for(const t of named){
+        const takenHint = tunnelNameTakenHint(t.name, takenHere);
+        if(takenHint){ fail(`隧道名称「${String(t.name).trim()}」：${takenHint}`); return; }
       }
       const dupNames = named.map(t => String(t.name).trim()).filter((n, i, arr) => arr.indexOf(n) !== i);
       if(dupNames.length){ fail(`隧道名称「${dupNames[0]}」重复，请更换`); return; }
@@ -3833,6 +3838,8 @@ function bindUserTunnelForm(){
     const editId = editingTunnelId;
     const tunnelNameErr = tunnelNameHintText(fd.name);
     if(tunnelNameErr){ show('隧道名称' + tunnelNameErr, true); return; }
+    const takenErr = tunnelNameTakenHint(fd.name, tunnelTakenNamesForForm(), tunnelExcludeNameForForm());
+    if(takenErr){ show(takenErr, true); return; }
     try{
       if(isEdit){
         await api('/api/tunnels/update', {method:'POST', body:{...fd, id: editingTunnelId}});
@@ -3907,8 +3914,13 @@ async function loadDashboard(view='overview'){
     show(err.message, true); return;
   }
   currentUser = data.user; softwareLicense = data.software_license || softwareLicense; setPanelMeta(data); setNav();
+  window.__lastDashboard = { node: data.node || null };
   const isAdmin = isAdminRole(data.user.role);
   if(isAdmin){ loadAdminDashboard(); return; }
+  try{
+    const nres = await api('/api/user/nodes');
+    window.__nnNodes = nres.nodes || [];
+  }catch(e){}
   const used = new Set(data.tunnels.map(t => t.remote_port));
   const ps = data.port_stats || {};
   const todayTraffic = Number(data.frps_user_dashboard?.today_traffic_total || 0);
@@ -4186,7 +4198,7 @@ ${trafficLimit > 0 ? `<div class="tunnel-usage"><div class="tunnel-usage-label">
             <form id="tunnelForm" class="grid tunnel-create-form">
               <input type="hidden" name="node_id" value="${selNode ? Number(selNode.id) : ''}">
               <input type="hidden" name="plan_id" value="${selNode && selNode.planId ? Number(selNode.planId) : ''}">
-              <div><label>名称</label><input name="name" value="${esc(tunnelFormDraft.name || '')}" placeholder="web" required oninput="setTunnelNameHint(this,'tunnelNameHint')"><span id="tunnelNameHint" class="small hidden" style="color:#dc2626"></span></div>
+              <div><label>名称</label><input name="name" value="${esc(tunnelFormDraft.name || '')}" placeholder="web" required oninput="setTunnelNameHint(this,'tunnelNameHint',tunnelTakenNamesForForm(),tunnelExcludeNameForForm())"><span id="tunnelNameHint" class="small hidden" style="color:#dc2626"></span></div>
               <div><label>类型</label><select name="proxy_type" id="proxyTypeSelect">${proxyTypeOptions}</select></div>
               <div><label>本地 IP</label><input name="local_ip" value="${esc(tunnelFormDraft.local_ip || '127.0.0.1')}" required></div>
               <div><label>本地端口</label><input name="local_port" type="number" min="1" max="65535" value="${esc(tunnelFormDraft.local_port || '80')}" required></div>
@@ -5305,12 +5317,43 @@ function tunnelNameHintText(v){
   if(s.length > 40) return '名称最长 40 位';
   return '';
 }
-function setTunnelNameHint(input, hintId){
+function tunnelTakenNamesForForm(){
+  let nid = Number((window.__selectedNode || {}).id || 0);
+  if(!nid){
+    const ef = document.querySelector('#tunnelForm');
+    if(ef && ef.elements && ef.elements.node_id) nid = Number(ef.elements.node_id.value || 0);
+  }
+  if(!nid){
+    const ed = editingTunnelId ? ((lastTunnels || []).find(x => Number(x.id) === Number(editingTunnelId)) || {}) : {};
+    nid = Number(ed.node_id || 0);
+  }
+  if(!nid && currentUser) nid = Number(currentUser.node_id || 0);
+  if(!nid && lastTunnels && lastTunnels.length) nid = Number(lastTunnels[0].node_id || 0);
+  if(!nid && window.__lastDashboard && window.__lastDashboard.node && window.__lastDashboard.node.id) nid = Number(window.__lastDashboard.node.id || 0);
+  const nodes = (window.__nnNodes && window.__nnNodes.length ? window.__nnNodes : ((window.__nnData && window.__nnData.nodes) || []));
+  const node = nodes.find(x => Number(x.id) === nid) || {};
+  return node.tunnel_names || [];
+}
+function tunnelExcludeNameForForm(){
+  if(!editingTunnelId) return '';
+  const t = (lastTunnels || []).find(x => Number(x.id) === Number(editingTunnelId));
+  return t ? String(t.name || '') : '';
+}
+
+function tunnelNameTakenHint(v, takenNames, excludeName){
+  const s = String(v || '').trim();
+  if(!s) return '';
+  const skip = String(excludeName || '').trim();
+  for(const n of (takenNames || [])){ if(String(n) === s && s !== skip) return '该隧道名称已被使用，请更换'; }
+  return '';
+}
+function setTunnelNameHint(input, hintId, takenNames, excludeName){
   if(!input) return '';
-  const text = tunnelNameHintText(input.value);
+  let text = tunnelNameHintText(input.value);
+  if(!text) text = tunnelNameTakenHint(input.value, takenNames, excludeName);
   const box = hintId ? document.getElementById(hintId) : null;
   if(box){ box.textContent = text; box.classList.toggle('hidden', !text); }
-  input.setCustomValidity(text ? '隧道名称包含不可用字符' : '');
+  input.setCustomValidity(text ? '隧道名称不可用' : '');
   return text;
 }
 

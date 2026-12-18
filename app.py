@@ -7434,6 +7434,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with db() as conn:
                 nodes = list_public_nodes(conn, active_only=True)
+                # 隧道名在节点内唯一（UNIQUE(node_id, name)），前端提前查重用
+                names_by_node: dict[int, list[str]] = {}
+                for r in conn.execute("SELECT node_id, name FROM tunnels ORDER BY node_id, id").fetchall():
+                    names_by_node.setdefault(int(r["node_id"]), []).append(str(r["name"]))
+                for nd in nodes:
+                    nd["tunnel_names"] = names_by_node.get(int(nd["id"]), [])
             current_node_id = int(user_row["node_id"] or 0)
             attach_node_auth_port_status(nodes)
             for n in nodes:
