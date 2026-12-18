@@ -1857,8 +1857,8 @@ async function loadHosts(){
   const pct = Number(eData.commission_pct ?? 10);
   const tab = hostsTab || 'nodes';
   const nodesSection = `<section class="card"><div class="section-title"><div><h2>${stIcon('node')}我的节点</h2><p>${pNodes.length ? '已接入平台的主机' : '提交母鸡并通过审核后，这里会显示你的节点'}</p></div></div>
-      ${pNodes.length ? `<div class="table-wrap"><table><thead><tr><th>序号</th><th>节点</th><th>地区</th><th>接入地址</th><th>端口（已用/总）</th><th>本月流量</th><th>实例</th><th>状态</th><th>到期时间</th><th>上次在线</th></tr></thead><tbody>
-        ${pNodes.map((n, i) => `<tr><td>${i + 1}</td><td><b>${esc(n.name)}</b></td><td>${esc(n.region)}</td><td>${esc(n.server_addr)}:${n.server_port}</td><td>${n.ports_used} / ${n.ports_total}</td><td>${fmtBytes(n.month_used_bytes)} / ${n.monthly_traffic_bytes > 0 ? fmtBytes(n.monthly_traffic_bytes) : '不限'}</td><td>${n.active_plans}</td><td><span class="status-badge ${n.auto_suspended ? 'bad' : (n.active ? 'ok' : 'bad')}"><i></i>${n.auto_suspended ? '已停售' : (n.active ? '在线' : '已停用')}</span></td><td>${n.expires_at ? fmtTs(n.expires_at) : '-'}</td><td>${n.last_online_at ? fmtTs(n.last_online_at) : '-'}</td></tr>`).join('')}
+      ${pNodes.length ? `<div class="table-wrap"><table><thead><tr><th>序号</th><th>节点</th><th>地区</th><th>接入地址</th><th>端口（已用/总）</th><th>本月流量</th><th>实例</th><th>状态</th><th>到期时间</th><th>上次在线</th><th>操作</th></tr></thead><tbody>
+        ${pNodes.map((n, i) => `<tr><td>${i + 1}</td><td><b>${esc(n.name)}</b></td><td>${esc(n.region)}</td><td>${esc(n.server_addr)}:${n.server_port}</td><td>${n.ports_used} / ${n.ports_total}</td><td>${fmtBytes(n.month_used_bytes)} / ${n.monthly_traffic_bytes > 0 ? fmtBytes(n.monthly_traffic_bytes) : '不限'}</td><td>${n.active_plans}</td><td><span class="status-badge ${n.auto_suspended ? 'bad' : (n.active ? 'ok' : 'bad')}"><i></i>${n.auto_suspended ? '已停售' : (n.active ? '在线' : '已停用')}</span></td><td>${n.expires_at ? fmtTs(n.expires_at) : '-'}</td><td>${n.last_online_at ? fmtTs(n.last_online_at) : '-'}</td><td class="actions node-actions"><button class="node-action" onclick='ownerEditNode(${JSON.stringify(n)})'>编辑</button></td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty-state"><strong>还没有节点</strong><p class="muted small">点「添加母鸡」，审核通过后自动成为你的节点。</p></div>'}
     </section>`;
   const plansSection = `<section class="card"><div class="section-title"><div><h2>${stIcon('license')}我的套餐</h2><p>${pNodes.length ? '上架后买家可在该节点购买' : '先有节点，才能上架套餐'}</p></div><button type="button" onclick="providerPlanForm()" ${pNodes.length ? '' : 'disabled'}>＋ 上架套餐</button></div>
@@ -4464,7 +4464,7 @@ async function loadAdmin(section=currentAdminSection){
       <td>${n.active ? '<span class="ok">启用</span>' : '<span class="bad">停用</span>'}</td>
       <td>${Number(n.month_used_gb || 0)} / ${Number(n.monthly_traffic_gb || 0) > 0 ? Number(n.monthly_traffic_gb) + ' GB' : '不限'}${n.traffic_exceeded ? ' <span class="bad">已用尽</span>' : ''}</td>
       <td>${esc(n.note)}</td>
-      <td class="actions node-actions"><button class="node-action" onclick='editNode(${JSON.stringify(n)})'>编辑</button><button class="node-action" onclick="nodeToggle(${n.id})">${n.active ? '停用' : '启用'}</button><a class="btn node-action" href="/config/frps.example.toml?node_id=${n.id}">frps配置</a><button class="node-action node-action-danger" onclick="nodeDelete(${n.id})">删除</button></td>
+      <td class="actions node-actions">${(Number(n.owner_id || 0) === 0 && isAdminRole(currentUser?.role)) || (Number(n.owner_id || 0) > 0 && Number(n.owner_id) === Number(currentUser?.id)) ? `<button class="node-action" onclick='editNode(${JSON.stringify(n)})'>编辑</button>` : ''}<button class="node-action" onclick="nodeToggle(${n.id})">${n.active ? '停用' : '启用'}</button><a class="btn node-action" href="/config/frps.example.toml?node_id=${n.id}">frps配置</a><button class="node-action node-action-danger" onclick="nodeDelete(${n.id})">删除</button></td>
     </tr>`).join('') || emptyRow(11, '还没有节点');
   const logRows = logsSlice.map((l, i) => `
     <tr><td>${(riskPage - 1) * ADMIN_PAGE_SIZE + i + 1}</td><td>${esc(l.event)}</td><td>${esc(l.username || '-')}</td><td>${esc(l.remote_port || '-')}</td><td>${esc(l.proxy_type || '-')}</td><td>${esc(l.detail || '')}</td><td>${fmtTs(l.created_at)}</td></tr>
@@ -4479,24 +4479,6 @@ async function loadAdmin(section=currentAdminSection){
     </tr>`).join('') || emptyRow(8, '还没有软件授权码');
   const adminNodeOptions = nodeOptions((data.nodes || []).filter(n => n.active));
   const nodeHtml = `
-    <section class="card hidden" id="editNodeCard"><div class="section-title"><h2>${stIcon('edit')}编辑节点</h2><p>建议使用稳定域名，方便后期更换 VPS</p></div><form id="editNodeForm" class="grid">
-      <input type="hidden" name="id">
-      <div><label>地区</label><input name="region" required></div>
-      <div><label>节点名</label><input name="name" required></div>
-      <div><label>frps 域名/地址</label><input name="server_addr" required></div>
-      <div><label>frps bindPort</label><input name="server_port" type="number" min="1" max="65535"></div>
-      <div><label>frps token</label><input name="auth_token" required></div>
-      <div><label>带宽（Mbps）</label><input name="bandwidth_mbps" type="number" min="1" step="1" required placeholder="例如 100"><span class="muted small">服务器带宽，必须填写</span></div>
-      <div><label>月流量上限（GB）</label><input name="monthly_traffic_gb" type="number" min="0" step="0.1" placeholder="例如 1000"><span class="muted small">0 表示不限；用完后该节点停止服务</span></div>
-      <div><label>服务器到期时间</label><input name="expires_at" type="date"><span class="muted small">留空表示不限期</span></div>
-      <div><label>frps 版本</label><input name="frps_version" placeholder="例如 0.66.0"><span class="muted small">dashboard 可访问时会自动更新</span></div>
-      <div><label>状态</label><select name="active"><option value="1">启用</option><option value="0">停用</option></select></div>
-      <div><label>开放协议</label><div class="proto-checks" id="nodeProtoChecks">${NODE_PROTOCOLS.map(p => `<label class="proto-check"><input type="checkbox" name="proto" value="${p}" onchange="syncNodeProtoHint()"><span>${p}</span></label>`).join('')}</div><span class="muted small" id="nodeProtoHint">用户在该节点只能创建已勾选协议的隧道</span></div>
-      <div><label>vhost HTTP 端口</label><input name="vhost_http_port" type="number" min="0" max="65535" placeholder="0"><span class="muted small">开放 http/tcpmux 需填写 frps vhostHTTPPort</span></div>
-      <div><label>vhost HTTPS 端口</label><input name="vhost_https_port" type="number" min="0" max="65535" placeholder="0"><span class="muted small">开放 https 需填写 frps vhostHTTPSPort</span></div>
-      <div><label>备注</label><input name="note"></div>
-      <div style="align-self:end"><button>保存修改</button><button type="button" class="secondary" onclick="document.querySelector('#editNodeCard').classList.add('hidden')">取消</button></div>
-    </form><p class="muted small">建议 frps 地址填写域名，例如 <code>hk.example.com</code>。后期更换 VPS 时优先改 DNS，用户的 frpc 配置可保持不变。</p></section>
     <section class="card" id="nodes"><div class="section-title"><div><h2>${stIcon('node')}节点列表</h2><p>启用节点优先，剩余端口多的排前面</p></div><button type="button" onclick="openNodeWizard()">新增节点</button></div><table><thead><tr><th>序号</th><th>地区</th><th>节点</th><th>归属</th><th>frps</th><th>版本</th><th>协议</th><th>端口池</th><th>剩余</th><th>状态</th><th>月流量</th><th>备注</th><th>操作</th></tr></thead><tbody>${nodeRows}</tbody></table>${paginationHtml('nodes', nodesPage, (data.nodes || []).length, ADMIN_PAGE_SIZE)}</section
   `;
   const plansList = data.plans || [];
@@ -4672,31 +4654,6 @@ async function loadAdmin(section=currentAdminSection){
         show(r.message || '软件授权码已生成');
       }catch(err){ show(err.message, true); }
     };
-  }
-  const editNodeForm = document.querySelector('#editNodeForm');
-  if(editNodeForm){
-    editNodeForm.onsubmit = async (e) => {
-      e.preventDefault();
-      const body = {};
-      for(const [k, v] of new FormData(e.target)){
-        if(k === 'proto') continue;
-        body[k] = v;
-      }
-      const protos = Array.from(editNodeForm.querySelectorAll('input[name="proto"]:checked')).map(cb => cb.value);
-      if(!protos.length){ show('至少开放一种协议', true); return; }
-      const bwEdit = Number(String(body.bandwidth_mbps || '').trim() || 0);
-      if(!(bwEdit >= 1)){ show('请填写带宽（Mbps，必须大于 0）', true); return; }
-      const vhttp = Number(body.vhost_http_port || 0), vhttps = Number(body.vhost_https_port || 0);
-      if((protos.includes('http') || protos.includes('tcpmux')) && !(vhttp >= 1 && vhttp <= 65535)){ show('开放 http/tcpmux 需先填写 vhost HTTP 端口（frps vhostHTTPPort）', true); syncNodeProtoHint(); return; }
-      if(protos.includes('https') && !(vhttps >= 1 && vhttps <= 65535)){ show('开放 https 需先填写 vhost HTTPS 端口（frps vhostHTTPSPort）', true); syncNodeProtoHint(); return; }
-      body.protocols = protos.join(',');
-      try{
-        const r = await api('/api/admin/nodes/update', {method:'POST', body});
-        await loadAdmin();
-        show(r.message || '节点已更新');
-      }catch(err){ show(err.message, true); }
-    };
-    editNodeForm.querySelectorAll('input[name="vhost_http_port"],input[name="vhost_https_port"]').forEach(inp => { inp.addEventListener('input', syncNodeProtoHint); });
   }
   const createUserForm = document.querySelector('#createUserForm');
   if(createUserForm){
@@ -5028,10 +4985,71 @@ function syncNodeProtoHint(){
   const hint = document.querySelector('#nodeProtoHint');
   if(hint) hint.textContent = text;
 }
+function wireEditNodeForm(){
+  const editNodeForm = document.querySelector('#editNodeForm');
+  if(!editNodeForm) return;
+  if(editNodeForm.__wired) return;
+  editNodeForm.__wired = true;
+    if(editNodeForm){
+      editNodeForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const body = {};
+        for(const [k, v] of new FormData(e.target)){
+          if(k === 'proto') continue;
+          body[k] = v;
+        }
+        const protos = Array.from(editNodeForm.querySelectorAll('input[name="proto"]:checked')).map(cb => cb.value);
+        if(!protos.length){ show('至少开放一种协议', true); return; }
+        const bwEdit = Number(String(body.bandwidth_mbps || '').trim() || 0);
+        if(!(bwEdit >= 1)){ show('请填写带宽（Mbps，必须大于 0）', true); return; }
+        const vhttp = Number(body.vhost_http_port || 0), vhttps = Number(body.vhost_https_port || 0);
+        if((protos.includes('http') || protos.includes('tcpmux')) && !(vhttp >= 1 && vhttp <= 65535)){ show('开放 http/tcpmux 需先填写 vhost HTTP 端口（frps vhostHTTPPort）', true); syncNodeProtoHint(); return; }
+        if(protos.includes('https') && !(vhttps >= 1 && vhttps <= 65535)){ show('开放 https 需先填写 vhost HTTPS 端口（frps vhostHTTPSPort）', true); syncNodeProtoHint(); return; }
+        body.protocols = protos.join(',');
+        try{
+          const r = await api('/api/admin/nodes/update', {method:'POST', body});
+          closeEditNode();
+          if(currentNodeEditRefresh === 'hosts') await loadHosts(); else await loadAdmin();
+          show(r.message || '节点已更新');
+        }catch(err){ show(err.message, true); }
+      };
+      editNodeForm.querySelectorAll('input[name="vhost_http_port"],input[name="vhost_https_port"]').forEach(inp => { inp.addEventListener('input', syncNodeProtoHint); });
+  }
+}
+function nodeEditModalTemplate(){
+  return `
+    <div class="modal-backdrop modal-center hidden" id="editNodeModal" role="dialog" aria-modal="true" onclick="if(event.target===this)closeEditNode()">
+    <section class="modal-page card node-edit-modal" id="editNodeCard"><div class="section-title modal-title"><div><h2>${stIcon('edit')}编辑节点</h2><p>建议使用稳定域名，方便后期更换 VPS</p></div><button type="button" class="secondary modal-close" onclick="closeEditNode()">关闭 ×</button></div><form id="editNodeForm" class="grid">
+      <input type="hidden" name="id">
+      <div><label>地区</label><input name="region" required></div>
+      <div><label>节点名</label><input name="name" required></div>
+      <div><label>frps 域名/地址</label><input name="server_addr" required></div>
+      <div><label>frps bindPort</label><input name="server_port" type="number" min="1" max="65535"></div>
+      <div><label>frps token</label><input name="auth_token" required></div>
+      <div><label>带宽（Mbps）</label><input name="bandwidth_mbps" type="number" min="1" step="1" required placeholder="例如 100"><span class="muted small">服务器带宽，必须填写</span></div>
+      <div><label>月流量上限（GB）</label><input name="monthly_traffic_gb" type="number" min="0" step="0.1" placeholder="例如 1000"><span class="muted small">0 表示不限；用完后该节点停止服务</span></div>
+      <div><label>服务器到期时间</label><input name="expires_at" type="date"><span class="muted small">留空表示不限期</span></div>
+      <div><label>frps 版本</label><input name="frps_version" placeholder="例如 0.66.0"><span class="muted small">dashboard 可访问时会自动更新</span></div>
+      <div><label>状态</label><select name="active"><option value="1">启用</option><option value="0">停用</option></select></div>
+      <div><label>开放协议</label><div class="proto-checks" id="nodeProtoChecks">${NODE_PROTOCOLS.map(p => `<label class="proto-check"><input type="checkbox" name="proto" value="${p}" onchange="syncNodeProtoHint()"><span>${p}</span></label>`).join('')}</div><span class="muted small" id="nodeProtoHint">用户在该节点只能创建已勾选协议的隧道</span></div>
+      <div><label>vhost HTTP 端口</label><input name="vhost_http_port" type="number" min="0" max="65535" placeholder="0"><span class="muted small">开放 http/tcpmux 需填写 frps vhostHTTPPort</span></div>
+      <div><label>vhost HTTPS 端口</label><input name="vhost_https_port" type="number" min="0" max="65535" placeholder="0"><span class="muted small">开放 https 需填写 frps vhostHTTPSPort</span></div>
+      <div><label>备注</label><input name="note"></div>
+      <div style="align-self:end"><button>保存修改</button><button type="button" class="secondary" onclick="closeEditNode()">取消</button></div>
+    </form><p class="muted small">建议 frps 地址填写域名，例如 <code>hk.example.com</code>。后期更换 VPS 时优先改 DNS，用户的 frpc 配置可保持不变。</p></section>
+    </div>
+  `;
+}
 function editNode(n){
-  const card = document.querySelector('#editNodeCard');
+  if(!document.querySelector('#editNodeModal') || !document.querySelector('#editNodeForm')){
+    openNodeEditModal(n, currentNodeEditRefresh || 'admin');
+    return;
+  }
+  wireEditNodeForm();
+  const modal = document.querySelector('#editNodeModal');
   const f = document.querySelector('#editNodeForm');
-  card.classList.remove('hidden');
+  if(!modal || !f) return;
+  modal.classList.remove('hidden');
   for(const k of ['id','region','name','server_addr','server_port','auth_token','note','bandwidth_mbps','monthly_traffic_gb']) f.elements[k].value = n[k] ?? '';
   if(!(Number(f.elements.bandwidth_mbps.value || 0) >= 1)) f.elements.bandwidth_mbps.value = '';
   f.elements.active.value = n.active ? '1' : '0';
@@ -5041,7 +5059,26 @@ function editNode(n){
   f.elements.vhost_http_port.value = n.vhost_http_port ?? 0;
   f.elements.vhost_https_port.value = n.vhost_https_port ?? 0;
   syncNodeProtoHint();
-  card.scrollIntoView({behavior:'smooth', block:'start'});
+}
+function closeEditNode(){
+  const modal = document.querySelector('#editNodeModal');
+  if(modal) modal.classList.add('hidden');
+}
+let currentNodeEditRefresh = 'admin';
+function openNodeEditModal(n, refresh){
+  currentNodeEditRefresh = refresh || 'admin';
+  let modal = document.querySelector('#editNodeModal');
+  if(!modal && typeof nodeEditModalTemplate === 'function'){
+    document.body.insertAdjacentHTML('beforeend', nodeEditModalTemplate());
+    modal = document.querySelector('#editNodeModal');
+  }
+  if(!modal) return;
+  wireEditNodeForm();
+  editNode(n);
+  modal.classList.remove('hidden');
+}
+function ownerEditNode(n){
+  openNodeEditModal(n, 'hosts');
 }
 async function nodeToggle(id){ await api('/api/admin/nodes/toggle', {method:'POST', body:{id}}).then(loadAdmin).catch(e=>show(e.message,true)); }
 async function nodeDelete(id){ if(await appConfirm('删除节点会删除空端口池；节点下有用户/隧道时会被拒绝。确定？', {title:'删除节点', okText:'删除', danger:true})) await api('/api/admin/nodes/delete', {method:'POST', body:{id}}).then(loadAdmin).catch(e=>show(e.message,true)); }

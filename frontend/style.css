@@ -2694,3 +2694,9 @@ html[data-theme="dark"] .docs-card .docs-body{color:#e2e8f0}
 .node-wizard .deploy-script-item{margin-top:0}
 .node-wizard .form-actions{justify-content:flex-end;gap:10px;margin-top:16px}
 @media(max-width:760px){.node-wizard{width:100%}.node-wizard .grid{grid-template-columns:1fr}}
+
+/* ---- 节点编辑弹窗 ---- */
+.node-edit-modal{width:min(760px,100%)}
+.node-edit-modal .grid{gap:12px 16px}
+.node-edit-modal .settings-hint,.node-edit-modal .muted.small{font-size:12px}
+@media(max-width:760px){.node-edit-modal{width:100%}.node-edit-modal .grid{grid-template-columns:1fr}}

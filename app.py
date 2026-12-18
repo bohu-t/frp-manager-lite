@@ -6444,6 +6444,14 @@ def provider_nodes_payload(conn: sqlite3.Connection, user_id: int) -> list[dict[
             "monthly_traffic_bytes": int(n["monthly_traffic_bytes"] or 0),
             "active_plans": int(active_plans),
             "bandwidth_mbps": int(n["bandwidth_mbps"] or 0),
+            "note": n["note"] or "",
+            "auth_token": n["auth_token"] or "",
+            "frps_version": row_val(n, "frps_version", "") or "",
+            "protocols": node_protocols_of(n),
+            "vhost_pending": node_pending_protocols_of(n),
+            "vhost_http_port": int(row_val(n, "vhost_http_port", 0) or 0),
+            "vhost_https_port": int(row_val(n, "vhost_https_port", 0) or 0),
+            "monthly_traffic_gb": round(int(row_val(n, "monthly_traffic_bytes", 0) or 0) / 1024 / 1024 / 1024, 2),
         })
     return out
 
@@ -9723,7 +9731,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": False, "error": str(e)}, 400)
 
     def admin_node_update(self, data: dict[str, Any]) -> None:
-        if not self.require_admin():
+        caller = self.require_user()
+        if not caller:
             return
         try:
             node_id = int(data.get("id", 0))
@@ -9764,6 +9773,13 @@ class Handler(BaseHTTPRequestHandler):
                 row = conn.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
                 if not row:
                     self.send_json({"ok": False, "error": "节点不存在"}, 404)
+                    return
+                owner_id = int(row_val(row, "owner_id", 0) or 0)
+                role = str(caller["role"] or "")
+                # 自营节点（owner_id=0）归管理员；托管节点只有其所有者可编辑。
+                allowed = (owner_id == 0 and role in ("admin", "demo")) or (owner_id > 0 and owner_id == int(caller["id"]))
+                if not allowed:
+                    self.send_json({"ok": False, "error": "只有节点所有者可以编辑该节点"}, 403)
                     return
                 # 协议白名单/vhost 端口：字段未传时保持原值（兼容旧客户端）；传入则完整校验。
                 proto_fields_sent = any(k in data for k in ("protocols", "vhost_http_port", "vhost_https_port"))
