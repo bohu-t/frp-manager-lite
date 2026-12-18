@@ -1385,7 +1385,7 @@ async function renderRegister(){
   }
   app.innerHTML = authShell('开放注册', '填写邮箱并通过验证码完成注册', `
       <form id="registerForm" class="stack-form auth-login-form">
-        <div class="input-group"><label class="input-label" for="registerUsername">用户名</label><div class="auth-input-wrap"><span class="auth-input-icon">${iconSvg('user')}</span><input id="registerUsername" class="input-ios" name="username" autocomplete="username" placeholder="请输入用户名" required></div></div>
+        <div class="input-group"><label class="input-label" for="registerUsername">用户名</label><div class="auth-input-wrap"><span class="auth-input-icon">${iconSvg('user')}</span><input id="registerUsername" class="input-ios" name="username" autocomplete="username" placeholder="请输入用户名" required oninput="setAccountNameHint(this,'registerUsernameHint','用户名')"><div id="registerUsernameHint" class="small hidden" style="color:#dc2626;margin-top:4px"></div></div>
         <div class="input-group"><label class="input-label" for="registerPassword">密码</label><div class="auth-input-wrap"><span class="auth-input-icon">${iconSvg('lock')}</span><input id="registerPassword" class="input-ios auth-password-input" name="password" type="password" autocomplete="new-password" minlength="6" placeholder="请输入密码（至少 6 位）" required><button type="button" class="auth-password-toggle" onclick="togglePasswordVisibility('registerPassword', this)" aria-label="显示密码" title="显示密码">${iconSvg('eye')}</button></div></div>
         <div class="input-group"><label class="input-label" for="registerPassword2">确认密码</label><div class="auth-input-wrap"><span class="auth-input-icon">${iconSvg('lock')}</span><input id="registerPassword2" class="input-ios auth-password-input" name="password2" type="password" autocomplete="new-password" minlength="6" placeholder="请再次输入密码" required><button type="button" class="auth-password-toggle" onclick="togglePasswordVisibility('registerPassword2', this)" aria-label="显示密码" title="显示密码">${iconSvg('eye')}</button></div></div>
         <div class="input-group"><label class="input-label" for="registerEmail">邮箱</label><div class="auth-input-wrap"><span class="auth-input-icon">${iconSvg('mail')}</span><input id="registerEmail" class="input-ios" name="email" type="email" autocomplete="email" placeholder="请输入邮箱，用于接收验证码" required></div></div>
@@ -1399,6 +1399,8 @@ async function renderRegister(){
     const fd = new FormData(e.target);
     const pwd = String(fd.get('password') || '');
     const pwd2 = String(fd.get('password2') || '');
+    const regNameHint = accountNameHintText(fd.get('username'), '用户名');
+    if(regNameHint){ show(regNameHint, true); return; }
     if(pwd !== pwd2){ show('两次输入的密码不一致', true); return; }
     if(pwd.length < 6){ show('密码至少 6 位', true); return; }
     fd.delete('password2');
@@ -1615,7 +1617,7 @@ function renderHostWizard(){
     </div>`;
   } else if(step === 2){
     body = `<form id="hwHostForm" class="grid">
-      <div><label>母鸡名称</label><input name="name" required placeholder="例如 wh-01"></div>
+      <div><label>母鸡名称</label><input name="name" required placeholder="例如 wh-01" oninput="setAccountNameHint(this,'hostNameHint','母鸡名称')"><span id="hostNameHint" class="small hidden" style="color:#dc2626"></span></div>
       <div><label>地区</label><input name="region" placeholder="例如 武汉" required></div>
       <div><label>公网 IP / 域名</label><input name="server_addr" required placeholder="frp.example.com"></div>
       <div><label>frps 端口</label><input name="server_port" type="number" value="7000" min="1" max="65535" required></div>
@@ -1660,6 +1662,8 @@ function renderHostWizard(){
     const form = document.querySelector('#hwHostForm');
     form.onsubmit = async (e) => {
       e.preventDefault();
+      const hostHint = accountNameHintText(new FormData(form).get('name'), '母鸡名称');
+      if(hostHint){ show(hostHint, true); return; }
       const btn = form.querySelector('button[type="submit"]');
       btn.disabled = true; btn.textContent = '提交中…';
       try{
@@ -3029,7 +3033,7 @@ function renderNewNode(){
     const domain = ["http","https","tcpmux"].includes(t.proxy_type);
     const secret = ["stcp","xtcp"].includes(t.proxy_type);
     return `<div class="nn-tunnel-row">
-      <label class="nn-field"><span>隧道名称</span><input value="${esc(t.name || '')}" maxlength="40" oninput="nnTunnelSet(${i},'name',this.value)"></label>
+      <label class="nn-field"><span>隧道名称</span><input value="${esc(t.name || '')}" maxlength="40" oninput="nnTunnelSet(${i},'name',this.value);setTunnelNameHint(this,'nnTunnelNameHint'+${i})"><span id="nnTunnelNameHint${i}" class="small hidden" style="color:#dc2626"></span></label>
       <label class="nn-field"><span>协议</span><select onchange="nnTunnelSet(${i},'proxy_type',this.value)">${(nnAllowedProtocols() || ['tcp','udp']).map(pt => `<option value="${pt}"${t.proxy_type === pt ? ' selected' : ''}>${pt.toUpperCase()}</option>`).join('')}</select></label>
       <label class="nn-field"><span>本地地址</span><input value="${esc(t.local_ip || '127.0.0.1')}" maxlength="60" placeholder="127.0.0.1" oninput="nnTunnelSet(${i},'local_ip',this.value)"></label>
       <label class="nn-field"><span>本地端口</span><input type="number" min="1" max="65535" value="${Number(t.local_port || 0)}" oninput="nnTunnelSet(${i},'local_port',this.value)"></label>
@@ -3238,6 +3242,10 @@ async function nnPay(){
       const fail = (msg) => { show(msg, true); okBtn.disabled = false; okBtn.textContent = '确认支付'; };
       const named = (nnState.tunnels || []).filter(t => String(t.name || '').trim());
       if((nnState.tunnels || []).length && named.length !== (nnState.tunnels || []).length){ fail('有隧道未填写名称'); return; }
+      for(const t of named){
+        const bad = tunnelNameBadChars(t.name);
+        if(bad.length){ fail(`隧道名称「${String(t.name).trim()}」包含不可用符号：${bad.join(' ')}（仅支持字母、数字、下划线、短横线）`); return; }
+      }
       const dupNames = named.map(t => String(t.name).trim()).filter((n, i, arr) => arr.indexOf(n) !== i);
       if(dupNames.length){ fail(`隧道名称「${dupNames[0]}」重复，请更换`); return; }
       const tunnels = named.map(t => ({name:String(t.name).trim(), proxy_type:t.proxy_type, local_ip:String(t.local_ip || '127.0.0.1').trim() || '127.0.0.1', local_port:Number(t.local_port), remote_port:Number(t.remote_port || 0), custom_domains:String(t.custom_domains || '').trim(), secret_key:String(t.secret_key || '').trim()}));
@@ -3823,6 +3831,8 @@ function bindUserTunnelForm(){
     const fd = Object.fromEntries(new FormData(e.target));
     const isEdit = !!editingTunnelId;
     const editId = editingTunnelId;
+    const tunnelNameErr = tunnelNameHintText(fd.name);
+    if(tunnelNameErr){ show('隧道名称' + tunnelNameErr, true); return; }
     try{
       if(isEdit){
         await api('/api/tunnels/update', {method:'POST', body:{...fd, id: editingTunnelId}});
@@ -4176,7 +4186,7 @@ ${trafficLimit > 0 ? `<div class="tunnel-usage"><div class="tunnel-usage-label">
             <form id="tunnelForm" class="grid tunnel-create-form">
               <input type="hidden" name="node_id" value="${selNode ? Number(selNode.id) : ''}">
               <input type="hidden" name="plan_id" value="${selNode && selNode.planId ? Number(selNode.planId) : ''}">
-              <div><label>名称</label><input name="name" value="${esc(tunnelFormDraft.name || '')}" placeholder="web" required></div>
+              <div><label>名称</label><input name="name" value="${esc(tunnelFormDraft.name || '')}" placeholder="web" required oninput="setTunnelNameHint(this,'tunnelNameHint')"><span id="tunnelNameHint" class="small hidden" style="color:#dc2626"></span></div>
               <div><label>类型</label><select name="proxy_type" id="proxyTypeSelect">${proxyTypeOptions}</select></div>
               <div><label>本地 IP</label><input name="local_ip" value="${esc(tunnelFormDraft.local_ip || '127.0.0.1')}" required></div>
               <div><label>本地端口</label><input name="local_port" type="number" min="1" max="65535" value="${esc(tunnelFormDraft.local_port || '80')}" required></div>
@@ -4708,7 +4718,7 @@ async function loadAdmin(section=currentAdminSection){
     <table><thead><tr><th>序号</th><th>授权码</th><th>备注</th><th>套餐</th><th>绑定机器</th><th>到期</th><th>状态</th><th>操作</th></tr></thead><tbody>${softwareKeyRows}</tbody></table></section>` : ''}`;
   const usersHtml = `
     <section class="card"><div class="section-title"><h2>${stIcon('userPlus')}创建用户</h2><p>管理员直开账号，可指定接入节点</p></div><form id="createUserForm" class="grid">
-      <div><label>用户名</label><input name="username" required></div>
+      <div><label>用户名</label><input name="username" required oninput="setAccountNameHint(this,'createUsernameHint','用户名')"><span id="createUsernameHint" class="small hidden" style="color:#dc2626"></span></div>
       <div><label>初始密码</label><input name="password" type="password" required></div>
       <div><label>邮箱</label><input name="email" type="email" placeholder="user@example.com（用于找回密码）"></div>
       <div><label>接入节点</label><select name="node_id" required>${adminNodeOptions}</select></div>
@@ -4817,6 +4827,8 @@ async function loadAdmin(section=currentAdminSection){
     createUserForm.onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
+      const userHint = accountNameHintText(fd.get('username'), '用户名');
+      if(userHint){ show(userHint, true); return; }
       try{
         const r = await api('/api/admin/users/create', {method:'POST', body:Object.fromEntries(fd)});
         await loadAdmin();
@@ -5257,6 +5269,51 @@ function genRandomToken(len){
 }
 /* ---- 新增节点弹窗分步向导 ---- */
 let nodeWizard = null;
+const ACCOUNT_NAME_RE = /^[A-Za-z0-9_-]+$/;
+function accountNameBadChars(v){
+  const bad = [];
+  for(const ch of String(v || '')){ if(!ACCOUNT_NAME_RE.test(ch) && ch.trim() !== '' && !bad.includes(ch)) bad.push(ch); }
+  return bad;
+}
+function accountNameHintText(v, label){
+  const s = String(v || '');
+  if(!s) return '';
+  const bad = accountNameBadChars(s);
+  if(bad.length) return `符号不可用：${bad.join(' ')}（${label}仅支持字母、数字、下划线、短横线）`;
+  return '';
+}
+function setAccountNameHint(input, hintId, label){
+  if(!input) return '';
+  const text = accountNameHintText(input.value, label || '名称');
+  const box = hintId ? document.getElementById(hintId) : null;
+  if(box){ box.textContent = text; box.classList.toggle('hidden', !text); }
+  input.setCustomValidity(text ? '包含不可用字符' : '');
+  return text;
+}
+
+const TUNNEL_NAME_RE = /^[A-Za-z0-9_-]+$/;
+function tunnelNameBadChars(v){
+  const bad = [];
+  for(const ch of String(v || '')){ if(!TUNNEL_NAME_RE.test(ch) && ch.trim() !== '' && !bad.includes(ch)) bad.push(ch); }
+  return bad;
+}
+function tunnelNameHintText(v){
+  const s = String(v || '');
+  if(!s) return '';
+  const bad = tunnelNameBadChars(s);
+  if(bad.length) return `符号不可用：${bad.join(' ')}（仅支持字母、数字、下划线、短横线）`;
+  if(s.length > 40) return '名称最长 40 位';
+  return '';
+}
+function setTunnelNameHint(input, hintId){
+  if(!input) return '';
+  const text = tunnelNameHintText(input.value);
+  const box = hintId ? document.getElementById(hintId) : null;
+  if(box){ box.textContent = text; box.classList.toggle('hidden', !text); }
+  input.setCustomValidity(text ? '隧道名称包含不可用字符' : '');
+  return text;
+}
+
 const NODE_NAME_BAD_RE = /[\x00-\x1f\\/'"`]/;
 function nodeNameBadChars(v){
   const bad = [];
