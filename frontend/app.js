@@ -1946,18 +1946,27 @@ function docTable(rows){
 async function loadUsageDocs(){
   hideFlash(); clearAdminDashboardTimer(); setNav();
   if(!currentUser){ return renderLogin(); }
-  app.innerHTML = appLayoutHtml(`
-    <div class="ov-page-head"><div><span class="section-kicker">DOCS</span><h1>使用文档</h1><p>从创建隧道到 frpc 部署，以及各协议的差异与常见问题。</p></div></div>
-    ${docSection('创建一条隧道', 'STEP 1', `
+  const docsUser = `
+    <div class="ov-page-head"><div><span class="section-kicker">DOCS · 用户</span><h1>使用文档</h1><p>购买套餐、建立隧道、安装 frpc 与常见问题处理。</p></div></div>
+    ${docSection('购买套餐', 'STEP 1', `
       <ol class="docs-steps">
-        <li>进入「我的实例」选择要用的实例（每个实例对应一个节点与套餐）。</li>
-        <li>点「新建隧道」，填写：<b>名称</b>（字母数字下划线短横线，1-40 位）、<b>类型</b>（可选协议由所在节点决定）、<b>本地 IP</b> 与 <b>本地端口</b>（你服务在内网的地址）。</li>
-        <li>tcp/udp 隧道需要从已分配的公网端口里选一个；http/https/tcpmux 需要填写自定义域名；stcp/xtcp 的访问密钥留空会自动生成。</li>
-        <li>保存后到「配置下载」重新下载 <b>frpc.toml</b> 和部署脚本，在跑 frpc 的机器上覆盖旧配置并重启 frpc，隧道才会真正上线。</li>
+        <li>进入侧边栏「新建实例」，按向导选择地区 → 选择实例（节点）→ 选择套餐。同一套餐可以购买多份，每份都是独立实例、各自拥有独立端口。</li>
+        <li>时间套餐按天/月计费，流量套餐按流量额度计费，组合套餐同时限制时间和流量，按所选套餐实际显示为准。</li>
+        <li>确认页会显示选中的地区、实例、套餐、隧道配置和应付金额。选择余额购买时，余额可在「账单与充值」通过在线充值或充值密钥兑换。</li>
+        <li>支付成功即开通，可在「我的实例」中看到新实例。</li>
       </ol>
-      <p class="docs-note">修改隧道同样生效：改完配置重新下载 frpc.toml 并重启 frpc。</p>
+      <p class="docs-note">新购的实例不一定会自动带上旧隧道：老隧道归属哪个实例，请在「我的实例」点进去核对。</p>
     `)}
-    ${docSection('协议怎么选', 'STEP 2', docTable([
+    ${docSection('建立一条隧道', 'STEP 2', `
+      <ol class="docs-steps">
+        <li>进入「我的实例」，选择要用的实例（每个实例对应一个节点与套餐），点进去进入隧道页。</li>
+        <li>点「新建隧道」，填写：<b>名称</b>（字母、数字、下划线、短横线，1-40 位）、<b>类型</b>（可选协议由所在节点决定）、<b>本地 IP</b> 与 <b>本地端口</b>（你服务在内网的地址）。</li>
+        <li>tcp/udp 隧道从页面列出的已分配公网端口中选一个；http/https/tcpmux 需要填写自定义域名；stcp/xtcp 的访问密钥留空会自动生成。</li>
+        <li>保存后隧道会在客户端加载新配置后生效：没装 agent 的，下载 frpc.toml 覆盖旧配置并重启 frpc；装了 agent 的，面板会提示「约 30 秒后自动应用」。</li>
+      </ol>
+      <p class="docs-note">已经在运行 frpc 的机器：新建/修改隧道后，按页面提示完成 frpc 配置更新即可。</p>
+    `)}
+    ${docSection('协议怎么选', 'STEP 3', docTable([
       ['TCP', '网站、远程桌面、SSH 等长连接', '是', '最通用；流量可计入套餐'],
       ['UDP', '游戏、语音、DNS 等低延迟', '是', '与 TCP 同样占用一个公网端口'],
       ['HTTP', '网页服务对外访问', '否', '需要自定义域名；节点需开通 vhost HTTP 端口'],
@@ -1966,11 +1975,12 @@ async function loadUsageDocs(){
       ['XTCP', '点对点直连（穿透失败时回退服务器中转）', '否', '同 stcp；直连成功时延迟更低'],
       ['TCPMUX', '同端口多服务复用', '否', '需要自定义域名；节点需开通 vhost HTTP 端口'],
     ]))}
-    ${docSection('部署 frpc', 'STEP 3', `
+    ${docSection('安装与更新 frpc', 'STEP 4', `
       <ol class="docs-steps">
-        <li>在跑服务的机器（或内网任意一台机器）下载部署脚本并执行；脚本会安装 frpc 并注册系统服务。</li>
-        <li>或者手动方式：下载 frpc.toml，放到 frpc 旁，执行 <code class="docs-code">./frpc -c frpc.toml</code>。</li>
-        <li>修改隧道后重新下载配置覆盖旧的，再重启 frpc：<code class="docs-code">systemctl restart frpc</code>。</li>
+        <li>在跑服务的机器上，进入实例详情 →「配置下载」，下载 <b>deploy-frpc.sh</b> 并执行；脚本会安装 frpc、写好 <b>frpc.toml</b> 并注册系统服务（支持 systemd/OpenRC）。</li>
+        <li>只要配置文件时下载 <b>frpc.toml</b>，放到 frpc 同目录，执行 <code class="docs-code">./frpc -c frpc.toml</code> 或通过服务启动。</li>
+        <li>支持自动同步配置的机器：部署脚本会同时安装 <b>fml-frpc-agent</b>，它按面板下发的最新隧道生成 frpc.toml，有变化时自动重写并重启 frpc；面板上该隧道的卡片会显示「配置 · 自动更新」。不装 agent 也能用，只是每次改完需手动更新配置。</li>
+        <li>agent 不改动你的 frpc 版本；frpc 版本由你在机器上自己选择。</li>
       </ol>
     `)}
     ${docSection('常见问题', 'FAQ', `
@@ -1979,9 +1989,66 @@ async function loadUsageDocs(){
         <div class="docs-faq-item"><b>http/https 隧道连不上？</b><p>先确认自定义域名已解析到节点地址；节点必须已配置 vhost 端口才能对外服务，该端口未就绪时隧道创建会被拒绝。</p></div>
         <div class="docs-faq-item"><b>stcp 怎么访问？</b><p>访问方机器也要跑 frpc 并配置一条同密钥的 stcp 访问端，详见 frp 官方 stcp 文档；密钥在隧道详情里。</p></div>
         <div class="docs-faq-item"><b>改了协议需要换端口吗？</b><p>tcp/udp 占用公网端口；域名类协议不占。切换后如提示端口冲突，换一个已分配给你的端口即可。</p></div>
+        <div class="docs-faq-item"><b>改完隧道后多久生效？</b><p>装了 frpc agent 的实例约 30 秒内自动拉取新配置并重启 frpc；没装的需重新下载 frpc.toml 覆盖并重启 frpc。</p></div>
+        <div class="docs-faq-item"><b>为什么提示「重新下载 frpc.toml 后重启 frpc 生效」？</b><p>该实例没检测到 frpc agent 上报，说明当前是手动配置模式。到实例详情 → 配置下载，下载最新配置覆盖后重启即可。</p></div>
+        <div class="docs-faq-item"><b>认证/面板里看不到我的实例？</b><p>实例只属于购买它的账号。用购买时的账号登录；同一账号购买了多份套餐时，「我的实例」会分别列出。</p></div>
       </div>
     `)}
-  `, 'dashboard-docs', '使用文档');
+  `;
+
+  const docsAdmin = `
+    <div class="ov-page-head"><div><span class="section-kicker">DOCS · 管理员</span><h1>使用文档</h1><p>后台界面配置：节点、套餐、用户、订单、支付、通知与备份。</p></div></div>
+    ${docSection('首次进入', 'STEP 1', `
+      <ol class="docs-steps">
+        <li>打开面板后先在「激活授权」页填入卖方提供的鉴权密钥；授权绑定当前机器，保留数据卷重装无需重复激活。</li>
+        <li>用管理员账号登录，依次核对「设置」里的支付、邮件（SMTP）、通知与备份是否已配置。</li>
+        <li>侧边栏顺序：运行总览 → 用户管理 → 节点管理 → 套餐 → 订单/收支表 → 技术支持（故障工单、提现工单、托管申请）→ 节点健康 → 映射监控 → 风控审计 → 平台维护 → 设置 → 使用文档。</li>
+      </ol>
+    `)}
+    ${docSection('添加 frps 节点', 'STEP 2', `
+      <ol class="docs-steps">
+        <li>在「节点管理 → 新增节点」填节点名、地区、接入地址、端口池范围等，生成「一键添加脚本」并复制到节点服务器执行。</li>
+        <li><b>节点名支持中文</b>，面板里照常显示；脚本会用节点名生成 ASCII 的系统服务名和目录名，中文名会变成 <code class="docs-code">node-&lt;8位hash&gt;</code>，英文名保持原样（如 <code class="docs-code">hk-01</code>），无需手动改名。</li>
+        <li>脚本会安装 frps、写入配置并注册 systemd 服务，同时可选安装 fml-agent 做配置自动同步；端口范围与 vhost 端口要按提示放行防火墙。</li>
+        <li>节点注册后回到「节点管理」确认在线与端口池数量；「节点健康」页可看连通性、延迟、dashboard 状态。</li>
+      </ol>
+      <p class="docs-note">如果节点上已有正在运行的 frps，脚本会优先复用它的程序目录、配置与 systemd 服务。</p>
+    `)}
+    ${docSection('套餐、用户与订单', 'STEP 3', `
+      <div class="docs-faq">
+        <div class="docs-faq-item"><b>套餐管理</b><p>「套餐」页新增/编辑套餐：名称、价格、适用节点、计费方式（时间/流量）、端口数、流量额度、速率、排序与备注。保存即上架；可编辑、下架、删除。</p></div>
+        <div class="docs-faq-item"><b>用户管理</b><p>「用户管理」创建用户：用户名、初始密码、邮箱、接入节点、端口数量、今日流量上限、速率策略、有效期天数。列表支持筛选，操作包括停用/启用、流量限制、重置密码、重置令牌、调余额、设邮箱、删除。</p></div>
+        <div class="docs-faq-item"><b>订单与收支表</b><p>「订单」按状态、类型、关键字筛选，待支付订单可手动开通；「收支表」分平台现金账、用户资金账、用户流水三本账，支持时间范围、类型、单号/用户/备注搜索与筛选。</p></div>
+        <div class="docs-faq-item"><b>同一套餐能被买多份吗？</b><p>可以。每次购买都会生成一条独立的用户实例（独立端口与隧道），不会把新购买合并进旧记录。</p></div>
+      </div>
+    `)}
+    ${docSection('技术支持、风控与运维', 'STEP 4', `
+      <div class="docs-faq">
+        <div class="docs-faq-item"><b>技术支持</b><p>故障工单：回复、发图、结束；提现工单：已打款/拒绝、回复、结束；托管申请：通过审核/拒绝/拉黑、回复。提现单处理完会自动关闭工单。</p></div>
+        <div class="docs-faq-item"><b>风控审计</b><p>按公网端口定位用户并封禁；可查看审计日志。节点健康/映射监控可实时看到运行状态。</p></div>
+        <div class="docs-faq-item"><b>平台维护</b><p>系统公告：发布系统公告或通知；充值密钥：批量生成、启用/停用、删除。</p></div>
+        <div class="docs-faq-item"><b>托管市场</b><p>用户可在「托管申请」四步提交母鸡：准则确认 → 母鸡信息 → 设置套餐 → 接入平台。管理员在「技术支持 → 托管申请」审核，通过后节点和套餐一并上架。</p></div>
+      </div>
+    `)}
+    ${docSection('设置与备份', 'STEP 5', `
+      <div class="docs-faq">
+        <div class="docs-faq-item"><b>支付设置</b><p>支付宝/微信、回调地址与手续费按页面字段填写；保存后用户才能在线支付。</p></div>
+        <div class="docs-faq-item"><b>邮件（SMTP）</b><p>配置 SMTP 后，开放注册、找回密码、通知邮件才会发送；关闭开放注册时可由管理员直接创建账号。</p></div>
+        <div class="docs-faq-item"><b>通知设置</b><p>可开启通知、设置冷却时间，选择节点异常/恢复、工单提醒等场景与渠道，并发送测试通知。</p></div>
+        <div class="docs-faq-item"><b>备份与恢复</b><p>「设置 → 备份与恢复」下载全量 zip（含 SMTP、支付、R2 等密钥，妥善保管）；上传恢复需输入 RESTORE 确认。配置 Cloudflare R2 后可一键上传。</p></div>
+      </div>
+    `)}
+    ${docSection('常见问题', 'FAQ', `
+      <div class="docs-faq">
+        <div class="docs-faq-item"><b>新增节点用中文名报 Invalid unit name？</b><p>已修复：脚本改用 ASCII slug 作为 systemd 服务名和目录名，中文名只用于面板展示。重新执行最新的 add-frps-node.sh 即可。</p></div>
+        <div class="docs-faq-item"><b>面板打不开？</b><p>先确认面板端口已放行（一键安装默认 18081），再由节点健康页确认面板自身正常。HTTPS 与域名问题先查 Nginx 与证书。</p></div>
+        <div class="docs-faq-item"><b>用户说改完隧道没生效？</b><p>装了 frpc agent 的约 30 秒内自动应用；没装的需重新下载 frpc.toml 并重启 frpc。页面提示会告诉用户是哪一种。</p></div>
+        <div class="docs-faq-item"><b>节点离线/自动停售？</b><p>节点离线超过阈值会自动停售，恢复在线自动重新上架；可在「节点健康」查看离线原因与阈值配置。</p></div>
+      </div>
+    `)}
+  `;
+  const docsBody = isAdminRole(currentUser.role) ? docsAdmin : docsUser;
+  app.innerHTML = appLayoutHtml(docsBody, 'dashboard-docs', '使用文档');
 }
 
 let ticketsTab = 'mine';
@@ -3755,6 +3822,7 @@ function bindUserTunnelForm(){
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
     const isEdit = !!editingTunnelId;
+    const editId = editingTunnelId;
     try{
       if(isEdit){
         await api('/api/tunnels/update', {method:'POST', body:{...fd, id: editingTunnelId}});
@@ -3766,7 +3834,12 @@ function bindUserTunnelForm(){
       closeTunnelModal();
       await loadDashboard('tunnels');
       // 提示必须在重渲染之后再显示，否则会被 loadDashboard 开头的 hideFlash() 立刻清掉
-      show(isEdit ? '隧道已更新，重新下载 frpc.toml 后重启 frpc 生效' : '隧道已创建，重新下载 frpc.toml 后重启 frpc 生效');
+      const savedTunnel = (lastTunnels || []).find(t => isEdit ? Number(t.id) === Number(editId || 0) : String(t.name) === String(fd.name || '').trim());
+      if(savedTunnel && savedTunnel.agent_autoconfig){
+        show(`${isEdit ? '隧道已更新' : '隧道已创建'}，${tunnelAgentApplyHint(savedTunnel)}`);
+      } else {
+        show(isEdit ? '隧道已更新，重新下载 frpc.toml 后重启 frpc 生效' : '隧道已创建，重新下载 frpc.toml 后重启 frpc 生效');
+      }
     }catch(err){ show(err.message, true); }
   };
   applyTunnelFormMode();
@@ -3862,6 +3935,7 @@ async function loadDashboard(view='overview'){
       </div>
       <footer class="tc-foot">
         <span class="tc-chip"${t.mapping_message ? ` title="${esc(t.mapping_message)}"` : ''}><i>映射</i><b class="${mapState.cls}">${mapState.label}</b></span>
+        ${t.agent_autoconfig ? '<span class="tc-chip tc-agent-autoconfig" title="该隧道已装 frpc agent，会随面板自动更新 frpc 配置"><i>配置</i><b class="ok">自动更新</b></span>' : ''}
         <span class="tc-chip"><i>今日流量</i><b>${fmtBytes(runtime.trafficIn + runtime.trafficOut)}</b></span>
         <span class="tc-chip"><i>连接</i><b>${runtime.available ? runtime.connections : '-'}</b></span>
         <span class="tc-actions">
@@ -4301,7 +4375,8 @@ ${trafficLimit > 0 ? `<div class="tunnel-usage"><div class="tunnel-usage-label">
       tunnelFormDraft = {};
       closeTunnelModal();
       await loadDashboard();
-      show('隧道已创建，重新下载 frpc.toml 后重启 frpc 生效');
+      const savedTunnel2 = (lastTunnels || []).find(t => String(t.name) === String(fd.get('name') || '').trim());
+      show(savedTunnel2 && savedTunnel2.agent_autoconfig ? `隧道已创建，${tunnelAgentApplyHint(savedTunnel2)}` : '隧道已创建，重新下载 frpc.toml 后重启 frpc 生效');
     }catch(err){ show(err.message, true); }
   };
 }
@@ -4371,6 +4446,11 @@ function closeTunnelModal(){
   tunnelModalOpen = false;
   const modal = document.querySelector('#tunnelModal');
   if(modal) modal.classList.add('hidden');
+}
+
+function tunnelAgentApplyHint(tunnel){
+  const sec = Number((tunnel && tunnel.agent_interval) || 30);
+  return `约 ${sec} 秒后自动应用`;
 }
 
 async function toggleTunnel(id){ await api('/api/tunnels/toggle', {method:'POST', body:{id}}).then(()=>loadDashboard('tunnels')).catch(e=>show(e.message,true)); }

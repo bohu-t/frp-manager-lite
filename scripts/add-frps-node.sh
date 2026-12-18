@@ -197,8 +197,23 @@ if [[ -z "$SERVER_IP" ]]; then
 fi
 
 while [[ -z "$NODE_NAME" ]]; do
-  ask NODE_NAME "  节点名称（英文，如 hk-01、jp-tokyo-01）："
+  ask NODE_NAME "  节点名称（面板显示名，支持中文；仅用于展示）："
 done
+
+# 目录与 systemd 单元名必须是 ASCII：中文节点名生成安全 slug（小写字母数字短横线，不能则用 node-<hash>）
+NODE_SLUG="$(python3 - "$NODE_NAME" <<'NODESLUG'
+import hashlib, re, sys
+name = sys.argv[1].strip()
+slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+# 若中文名只剩数字/单一短串，或与中文混合丢失语义，一律用 node-<hash> 保证唯一且可读
+has_non_ascii = any(ord(c) > 127 for c in name)
+if slug and not has_non_ascii and re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
+    print(slug[:48])
+else:
+    print("node-" + hashlib.sha1(name.encode("utf-8")).hexdigest()[:8])
+NODESLUG
+)"
+if [[ -z "$NODE_SLUG" ]]; then NODE_SLUG="frps-node"; fi
 
 while [[ -z "$REGION" ]]; do
   ask REGION "  地区名称（如 香港、东京、洛杉矶）："
@@ -341,8 +356,8 @@ fi
 echo ''
 echo -e "${CYAN}━━━ 第 5 步：安装 frps ━━━${NC}"
 
-FRPS_DIR="/opt/frps-${NODE_NAME}"
-SERVICE_NAME="frps-${NODE_NAME}"
+FRPS_DIR="/opt/frps-${NODE_SLUG}"
+SERVICE_NAME="frps-${NODE_SLUG}"
 CONFIG_PATH=""
 MANAGED_BY_SYSTEMD=1
 
@@ -585,7 +600,7 @@ main "$@"
 SYNC_SCRIPT
   chmod 0755 /usr/local/sbin/fml-sync-port-rate-limits
 
-  cat > "/etc/systemd/system/fml-port-rate-limit-${NODE_NAME}.service" <<EOF
+  cat > "/etc/systemd/system/fml-port-rate-limit-${NODE_SLUG}.service" <<EOF
 [Unit]
 Description=Sync frp-manager-lite port rate limits for node ${NODE_NAME}
 After=network-online.target ${SERVICE_NAME}.service
@@ -598,7 +613,7 @@ EnvironmentFile=${FRPS_DIR}/rate-limit.env
 ExecStart=/usr/local/sbin/fml-sync-port-rate-limits
 EOF
 
-  cat > "/etc/systemd/system/fml-port-rate-limit-${NODE_NAME}.timer" <<EOF
+  cat > "/etc/systemd/system/fml-port-rate-limit-${NODE_SLUG}.timer" <<EOF
 [Unit]
 Description=Run frp-manager-lite port rate-limit sync for node ${NODE_NAME}
 
@@ -606,23 +621,23 @@ Description=Run frp-manager-lite port rate-limit sync for node ${NODE_NAME}
 OnBootSec=30s
 OnUnitActiveSec=60s
 AccuracySec=5s
-Unit=fml-port-rate-limit-${NODE_NAME}.service
+Unit=fml-port-rate-limit-${NODE_SLUG}.service
 
 [Install]
 WantedBy=timers.target
 EOF
 
   systemctl daemon-reload
-  systemctl enable --now "fml-port-rate-limit-${NODE_NAME}.timer"
-  systemctl start "fml-port-rate-limit-${NODE_NAME}.service" || warn "端口限速首次同步失败，可查看：journalctl -u fml-port-rate-limit-${NODE_NAME}.service -n 80"
-  log "端口限速同步已启用：fml-port-rate-limit-${NODE_NAME}.timer"
+  systemctl enable --now "fml-port-rate-limit-${NODE_SLUG}.timer"
+  systemctl start "fml-port-rate-limit-${NODE_SLUG}.service" || warn "端口限速首次同步失败，可查看：journalctl -u fml-port-rate-limit-${NODE_SLUG}.service -n 80"
+  log "端口限速同步已启用：fml-port-rate-limit-${NODE_SLUG}.timer"
 }
 
 install_node_agent() {
   local agent_dir="/opt/fml-agent"
   local agent_py="${agent_dir}/fml-agent.py"
   local agent_cfg="/etc/fml-agent.json"
-  local svc_name="fml-agent-${NODE_NAME}"
+  local svc_name="fml-agent-${NODE_SLUG}"
   command -v python3 >/dev/null 2>&1 || { warn "缺少 python3，跳过 fml-agent 安装"; return 0; }
   mkdir -p "$agent_dir" /var/lib/fml-agent
   # agent 脚本：优先从面板下载（与面板同版本）——取不到时跳过
@@ -696,6 +711,6 @@ echo "    systemctl stop ${SERVICE_NAME}     停止"
 echo "    systemctl restart ${SERVICE_NAME}  重启"
 echo "    systemctl status ${SERVICE_NAME}   状态"
 echo "    journalctl -u ${SERVICE_NAME} -f   日志"
-echo "    systemctl status fml-port-rate-limit-${NODE_NAME}.timer  端口限速同步"
+echo "    systemctl status fml-port-rate-limit-${NODE_SLUG}.timer  端口限速同步"
 echo "    DRY_RUN=1 ENV_FILE=${FRPS_DIR}/rate-limit.env /usr/local/sbin/fml-sync-port-rate-limits  限速预览"
 echo ''

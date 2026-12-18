@@ -35,7 +35,7 @@ import urllib.parse
 import threading
 
 APP_NAME = "frp-manager-lite"
-APP_VERSION = os.getenv("FML_PANEL_VERSION", "2.1.31")  # 面板版本，不是 frp 版本
+APP_VERSION = os.getenv("FML_PANEL_VERSION", "3.1.0")  # 面板版本，不是 frp 版本
 SERVER_START_TS = time.time()  # 进程启动时间，用于计算面板运行时间
 FRP_CLIENT_VERSION = os.getenv("FRP_CLIENT_VERSION", os.getenv("FRP_VERSION", "0.66.0"))
 BASE_DIR = Path(__file__).resolve().parent
@@ -2245,6 +2245,7 @@ def attach_node_auth_port_status(nodes: list[dict[str, Any]]) -> list[dict[str, 
 # --- 节点健康快照：后台定时探测各节点 auth/bind 端口，页面读缓存（不再每次实时探测）---
 NODE_HEALTH_SAMPLE_SECONDS = int(os.getenv("FML_NODE_HEALTH_SAMPLE_SECONDS", "600") or "600")
 _node_health_lock = threading.Lock()
+_order_lock = threading.Lock()
 _node_health_cache: dict[str, dict[str, Any]] = {}
 _node_health_ts = 0.0
 _node_health_sampler_started = False
@@ -5862,9 +5863,6 @@ def provision_order(conn: sqlite3.Connection, order: sqlite3.Row) -> tuple[bool,
         return False, "没有可用节点，请联系管理员"
     max_ports = int(order["max_ports"] or 0)
     duration_days = int(order["duration_days"] or 0)
-    existing = conn.execute(
-        "SELECT * FROM user_plans WHERE user_id=? AND plan_id=? AND node_id=? ORDER BY id DESC LIMIT 1",
-        (user["id"], order["plan_id"], node_id)).fetchone() if order["plan_id"] else None
     plan_row = conn.execute("SELECT billing_mode FROM plans WHERE id=?", (order["plan_id"],)).fetchone() if order["plan_id"] else None
     billing_mode = (row_val(plan_row, "billing_mode", "time") if plan_row else "time") or "time"
     quota_bytes = int(order["traffic_limit_bytes"] or 0)
@@ -5872,36 +5870,8 @@ def provision_order(conn: sqlite3.Connection, order: sqlite3.Row) -> tuple[bool,
         expires_at = 0
     else:
         expires_at = 0 if duration_days <= 0 else now() + duration_days * 86400
-    if existing:
-        # 同一节点同一套餐重复购买：时间叠加、流量叠加，端口不增加
-        add_points = q2(order["amount"] or 0)
-        if billing_mode == "traffic":
-            conn.execute("UPDATE user_plans SET quota_bytes=quota_bytes+?, price=price+?, status='active', expires_at=0 WHERE id=?",
-                         (quota_bytes, add_points, existing["id"]))
-        else:
-            base = max(now(), int(existing["expires_at"] or 0))
-            conn.execute("UPDATE user_plans SET expires_at=?, duration_days=duration_days+?, price=price+?, status='active' WHERE id=?",
-                         (base + duration_days * 86400, duration_days, add_points, existing["id"]))
-        conn.execute("UPDATE user_plan_ports SET release_at=0 WHERE user_plan_id=?", (existing["id"],))
-        conn.execute("UPDATE ports SET user_id=? WHERE node_id=? AND port IN (SELECT port FROM user_plan_ports WHERE user_plan_id=?)",
-                     (user["id"], node_id, existing["id"]))
-        # 退订后重新购买会复用同一条记录，但端口已被回收：补齐端口
-        have_ports = [int(r["port"]) for r in conn.execute(
-            "SELECT port FROM user_plan_ports WHERE user_plan_id=? AND release_at=0", (existing["id"],)).fetchall()]
-        need_ports = max(0, max_ports - len(have_ports))
-        if need_ports:
-            free_ports = available_ports_for_assignment(conn, node_id, need_ports)
-            if len(free_ports) < need_ports:
-                conn.rollback()
-                return False, f"节点端口不足，只剩 {len(free_ports)} 个可用端口"
-            conn.executemany("UPDATE ports SET user_id=? WHERE node_id=? AND port=?",
-                             [(user["id"], node_id, r["port"]) for r in free_ports])
-            conn.executemany(
-                "INSERT OR IGNORE INTO user_plan_ports(user_plan_id, user_id, node_id, port, created_at) VALUES(?,?,?,?,?)",
-                [(existing["id"], user["id"], node_id, r["port"], now()) for r in free_ports])
-        conn.execute("UPDATE users SET node_id=? WHERE id=? AND (node_id IS NULL OR node_id=0)", (node_id, user["id"]))
-        recalc_user_entitlements(conn, int(user["id"]))
-        return True, "已叠加到原套餐"
+    # 同一节点同一套餐可买多份：每次购买都是独立实例，各自拿一份新端口。
+    # 不再复用已有 user_plans 记录，否则页面预选的端口与新记录集合对不上。
     conn.execute(
         "INSERT INTO user_plans(user_id, username, plan_id, plan_name, order_no, billing_mode, price, quota_bytes, used_bytes, usage_started_at, status, max_ports, traffic_limit_bytes, bandwidth_limit_kbps, duration_days, node_id, starts_at, expires_at, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (user["id"], user["username"], order["plan_id"], order["plan_name"], order["order_no"],
@@ -5910,9 +5880,8 @@ def provision_order(conn: sqlite3.Connection, order: sqlite3.Row) -> tuple[bool,
          duration_days, node_id, now(), expires_at, now()))
     conn.execute("UPDATE users SET node_id=? WHERE id=? AND (node_id IS NULL OR node_id=0)", (node_id, user["id"]))
     plan_id_new = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
-    # 续期优先接管保留中的端口（宽限期内），恢复原隧道
-    claimed = claim_retained_ports(conn, int(user["id"]), plan_id_new, max_ports, node_id) if max_ports else []
-    need = max(0, max_ports - len(claimed))
+    # 每次购买都新分配端口，不接管其他实例保留中的端口（独立实例，避免串到别的套餐）。
+    need = max_ports
     free_ports = available_ports_for_assignment(conn, node_id, need) if need else []
     if need and len(free_ports) < need:
         conn.rollback()
@@ -6123,6 +6092,11 @@ def record_provider_earning(conn: sqlite3.Connection, order_no: str, node_id: in
 
 def create_order(user: sqlite3.Row, plan_id: int, provider: str = "", node_id: int = 0, tunnels: list[dict[str, Any]] | None = None) -> tuple[bool, str, dict[str, Any] | None]:
     """余额购买套餐：用户自选节点，扣余额后立即开通。"""
+    with _order_lock:
+        return _create_order_locked(user, plan_id, provider, node_id, tunnels)
+
+
+def _create_order_locked(user: sqlite3.Row, plan_id: int, provider: str = "", node_id: int = 0, tunnels: list[dict[str, Any]] | None = None) -> tuple[bool, str, dict[str, Any] | None]:
     with db() as conn:
         plan = conn.execute("SELECT * FROM plans WHERE id=? AND active=1 AND deleted=0", (plan_id,)).fetchone()
         if not plan:
@@ -6186,7 +6160,7 @@ def create_order(user: sqlite3.Row, plan_id: int, provider: str = "", node_id: i
         payload["user_plan_id"] = int(new_plan_row["id"]) if new_plan_row else 0
     except Exception:
         payload["user_plan_id"] = 0
-    return True, ("购买成功，已叠加到原套餐" if provision_msg == "已叠加到原套餐" else "购买成功，套餐已开通"), payload
+    return True, "购买成功，套餐已开通", payload
 
 
 def validate_preconfigured_tunnels(conn: sqlite3.Connection, user: sqlite3.Row, node_id: int,
@@ -6918,6 +6892,7 @@ class Handler(BaseHTTPRequestHandler):
             "config_path": str(data.get("config_path") or "")[:200],
             "config_synced": bool(data.get("config_synced")),
             "config_error": str(data.get("config_error") or "")[:300],
+            "interval": int(data.get("interval") or 30),
             "reported_at": ts,
         }
         key = f"frpc_agent:{int(user['id'])}:{plan_id}"
@@ -7585,6 +7560,18 @@ class Handler(BaseHTTPRequestHandler):
                     WHERE t.user_id=? ORDER BY t.id DESC
                 """, (user["id"],))]
                 tunnel_rows = attach_tunnel_mapping_status(tunnel_rows)
+                # 装了 frpc agent 的隧道（按实例 plan_id 或整机 plan_id=0 上报）标记为支持自动更新配置
+                for tr in tunnel_rows:
+                    pid = int(tr.get("plan_id") or 0)
+                    rec_txt = setting_get(conn, f"frpc_agent:{int(user['id'])}:{pid}", "") if pid else ""
+                    if not rec_txt:
+                        rec_txt = setting_get(conn, f"frpc_agent:{int(user['id'])}:0", "")
+                    tr["agent_autoconfig"] = bool(rec_txt)
+                    if rec_txt:
+                        try:
+                            tr["agent_interval"] = int(json.loads(rec_txt).get("interval") or 30)
+                        except Exception:
+                            tr["agent_interval"] = 30
                 port_count = len(ports)
                 owned_port_set = {int(x) for x in ports}
                 used_ports = sorted({int(t["remote_port"]) for t in tunnel_rows

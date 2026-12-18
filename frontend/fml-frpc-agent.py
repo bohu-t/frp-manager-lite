@@ -219,7 +219,7 @@ def main():
             base = cfg["panel_url"].rstrip("/")
             http_json(f"{base}/api/frpc-agent/report", {
                 "token": cfg["token"], "agent_version": "1.0.0", "plan_id": cfg.get("plan_id", 0),
-                "config_synced": cfg_synced, "config_error": cfg_err, **rep,
+                "interval": interval, "config_synced": cfg_synced, "config_error": cfg_err, **rep,
             }, timeout=10)
         except Exception as e:
             log(f"上报失败：{e}")
