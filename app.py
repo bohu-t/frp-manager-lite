@@ -4600,15 +4600,21 @@ def tunnel_config(user: sqlite3.Row, node: sqlite3.Row, tunnels: list[sqlite3.Ro
     return "\n".join(lines)
 
 
-def frpc_deploy_script(config: str, frp_version: str = FRP_CLIENT_VERSION) -> str:
+def frpc_deploy_script(config: str, frp_version: str = FRP_CLIENT_VERSION, panel_url: str = "",
+                       agent_token: str = "", agent_plan_id: int = 0, agent_node_id: int = 0) -> str:
     cfg_b64 = base64.b64encode(config.encode("utf-8")).decode("ascii")
+    # 允许通过环境变量 FRP_VERSION 覆盖脚本内默认版本（自定义 frpc 版本）
     return f'''#!/usr/bin/env bash
 set -euo pipefail
 
-FRP_VERSION="{frp_version}"
+FRP_VERSION="${{FRP_VERSION:-{frp_version}}}"
 SERVICE_NAME="frpc"
 DEFAULT_CONFIG="/etc/frp/frpc.toml"
 CONFIG_B64='{cfg_b64}'
+FML_PANEL_URL="{panel_url}"
+FML_AGENT_TOKEN="{agent_token}"
+FML_AGENT_PLAN_ID="{int(agent_plan_id or 0)}"
+FML_AGENT_NODE_ID="{int(agent_node_id or 0)}"
 
 log() {{ printf '\\033[1;32m[frpc-deploy]\\033[0m %s\\n' "$*"; }}
 warn() {{ printf '\\033[1;33m[frpc-deploy] WARN:\\033[0m %s\\n' "$*"; }}
@@ -4734,6 +4740,59 @@ else
   pkill -f "frpc .* -c $config_path" 2>/dev/null || true
   nohup "$frpc_bin" -c "$config_path" >/var/log/frpc.log 2>&1 &
   log "frpc 已后台启动，日志：/var/log/frpc.log"
+fi
+
+# ── 安装 frpc agent（config 有变化自动重写 frpc.toml 并重启 frpc）──────────
+if [ -n "$FML_AGENT_TOKEN" ] && [ -n "$FML_PANEL_URL" ] && need_cmd python3; then
+  agent_dir="/opt/fml-frpc-agent"
+  agent_py="$agent_dir/fml-frpc-agent.py"
+  agent_cfg="/etc/fml-frpc-agent.json"
+  mkdir -p "$agent_dir" /var/lib/fml-frpc-agent
+  if curl -fsSL --connect-timeout 8 --max-time 20 "${{FML_PANEL_URL%/}}/fml-frpc-agent.py" -o "$agent_py" 2>/dev/null; then
+    chmod 0755 "$agent_py"
+    FML_FRPC_AGENT_CFG="$agent_cfg" FML_FRPC_AGENT_PANEL="$FML_PANEL_URL" FML_FRPC_AGENT_TOKEN="$FML_AGENT_TOKEN" \
+    FML_FRPC_AGENT_PLAN_ID="$FML_AGENT_PLAN_ID" FML_FRPC_AGENT_NODE_ID="$FML_AGENT_NODE_ID" \
+    FML_FRPC_AGENT_CONFIG_PATH="$config_path" FML_FRPC_AGENT_BIN="$frpc_bin" python3 - <<'PAEOF'
+import json, os
+cfg = {{
+  "panel_url": os.environ["FML_FRPC_AGENT_PANEL"],
+  "token": os.environ["FML_FRPC_AGENT_TOKEN"],
+  "plan_id": int(os.environ.get("FML_FRPC_AGENT_PLAN_ID") or 0),
+  "node_id": int(os.environ.get("FML_FRPC_AGENT_NODE_ID") or 0),
+  "interval": 30,
+  "config_path": os.environ["FML_FRPC_AGENT_CONFIG_PATH"],
+  "service": "frpc",
+  "frpc_bin": os.environ["FML_FRPC_AGENT_BIN"],
+}}
+open(os.environ["FML_FRPC_AGENT_CFG"], "w", encoding="utf-8").write(json.dumps(cfg, ensure_ascii=False, indent=2))
+PAEOF
+    chmod 0600 "$agent_cfg"
+    if need_cmd systemctl; then
+      cat > /etc/systemd/system/fml-frpc-agent.service <<EOF
+[Unit]
+Description=fml-frpc-agent for frp-manager-lite (auto sync frpc.toml)
+After=network-online.target frpc.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env python3 $agent_py
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
+EOF
+      systemctl daemon-reload
+      systemctl enable fml-frpc-agent >/dev/null 2>&1 || true
+      systemctl restart fml-frpc-agent || warn "fml-frpc-agent 启动失败，查看 journalctl -u fml-frpc-agent -n 30"
+      log "frpc agent 已安装并启动：之后在面板改隧道会自动同步并重启 frpc"
+    else
+      warn "未检测到 systemd，跳过 frpc agent 服务安装（agent 文件已就位）"
+    fi
+  else
+    warn "下载 fml-frpc-agent.py 失败，跳过 frpc agent 安装"
+  fi
 fi
 
 log "完成。可用以下命令查看日志："
@@ -6809,6 +6868,8 @@ class Handler(BaseHTTPRequestHandler):
             self.setup_register_node()
         elif path == "/api/node-agent/report":
             self.node_agent_report()
+        elif path == "/api/frpc-agent/report":
+            self.frpc_agent_report()
         elif path == "/api/wecom/bind":
             self.wecom_bind_callback()
         elif path == "/api/license/activate" and SOFTWARE_LICENSE_AUTHORITY:
@@ -6829,6 +6890,39 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": ok, "message": msg if ok else None, "error": None if ok else msg, "license": payload}, 200 if ok else 400)
         except Exception as e:
             self.send_json({"ok": False, "error": str(e)}, 400)
+
+    def frpc_agent_report(self) -> None:
+        """frpc agent 上报心跳/运行态。鉴权：用户面板 token。"""
+        try:
+            data = self.read_json()
+        except Exception as e:
+            self.send_json({"ok": False, "error": str(e)}, 400)
+            return
+        token = str(data.get("token") or "")
+        user = download_token_user(token)
+        if not user:
+            self.send_json({"ok": False, "error": "forbidden"}, 403)
+            return
+        plan_id = int_or_none(data.get("plan_id")) or 0
+        ts = now()
+        rec = {
+            "user_id": int(user["id"]), "username": user["username"], "plan_id": plan_id,
+            "agent_version": str(data.get("agent_version") or "")[:32],
+            "frpc_running": bool(data.get("frpc_running")),
+            "frpc_version": str(data.get("frpc_version") or "")[:32],
+            "hostname": str(data.get("hostname") or "")[:80],
+            "config_path": str(data.get("config_path") or "")[:200],
+            "config_synced": bool(data.get("config_synced")),
+            "config_error": str(data.get("config_error") or "")[:300],
+            "reported_at": ts,
+        }
+        key = f"frpc_agent:{int(user['id'])}:{plan_id}"
+        try:
+            with db() as conn:
+                setting_set(conn, key, json.dumps(rec, ensure_ascii=False))
+        except Exception:
+            pass
+        self.send_json({"ok": True, "next_poll_seconds": 30})
 
     def node_agent_report(self) -> None:
         """节点 agent 上报心跳/运行状态/同步结果。鉴权：node_id + auth_token。"""
@@ -7192,7 +7286,8 @@ class Handler(BaseHTTPRequestHandler):
             for item in created:
                 audit("admin_tunnel_create", admin, target["node_id"], item["remote_port"] or None, item["proxy_type"], f"target={target['username']} {item['name']} -> {item['local_ip']}:{item['local_port']}")
             audit("admin_frpc_config_download", admin, target["node_id"], None, "", f"target={target['username']} after_create={len(created)}")
-            script = frpc_deploy_script(cfg)
+            base_url = f"http://{self.headers.get('Host', '')}".strip().rstrip("/")
+            script = frpc_deploy_script(cfg, panel_url=base_url, agent_token=str(target["token"] or ""), agent_node_id=int(target["node_id"] or 0))
             self.send_json({"ok": True, "message": f"已创建 {len(created)} 个隧道并生成 frpc 配置和部署脚本", "created": created, "filename": f"frpc-{target['username']}.toml", "config": cfg, "script_filename": f"deploy-frpc-{target['username']}.sh", "deploy_script": script})
         except sqlite3.IntegrityError:
             self.send_json({"ok": False, "error": "隧道名称或公网端口已被使用"}, 400)
@@ -7419,6 +7514,32 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": True, "config": cfg, "agent_last_seen": int(row_val(row, "agent_last_seen", 0) or 0),
                             "config_synced_at": int(row_val(row, "config_synced_at", 0) or 0),
                             "config_error": str(row_val(row, "config_error", "") or "")})
+            return
+        if path == "/api/frpc-agent/config":
+            q = urllib.parse.parse_qs(urlparse(self.path).query)
+            token = str((q.get("token") or [""])[0])
+            user = download_token_user(token)
+            if not user:
+                self.send_json({"ok": False, "error": "forbidden"}, 403)
+                return
+            plan_id = int_or_none((q.get("plan_id") or [""])[0]) or 0
+            node_id = int_or_none((q.get("node_id") or [""])[0]) or 0
+            with db() as conn:
+                if plan_id:
+                    row = conn.execute("SELECT node_id FROM user_plans WHERE id=? AND user_id=?", (plan_id, int(user["id"]))).fetchone()
+                    if row and not node_id:
+                        node_id = int(row["node_id"] or 0)
+                node_id = node_id or int(user["node_id"] or 0)
+                node = conn.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+                tunnels = user_instance_tunnels(conn, int(user["id"]), node_id, plan_id) if node else None
+            if not node:
+                self.send_json({"ok": False, "error": "节点不存在"}, 400)
+                return
+            if tunnels is None:
+                self.send_json({"ok": False, "error": "实例不存在或不属于当前账号"}, 403)
+                return
+            text = tunnel_config(user, node, tunnels)
+            self.send_json({"ok": True, "config": text, "frpc_version": FRP_CLIENT_VERSION})
             return
         if path == "/api/me":
             user = self.current_user
@@ -10071,7 +10192,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": False, "error": "实例不存在或不属于当前账号"}, 403)
             return
         cfg = tunnel_config(user, node, tunnels)
-        script = frpc_deploy_script(cfg)
+        # 自定义 frpc 版本：?frp_version=x.y.z 覆盖默认（也支持面板设置/节点的 frp_version）
+        vq = urllib.parse.parse_qs(urlparse(self.path).query)
+        want_ver = str((vq.get("frp_version") or [""])[0] or "").strip()
+        if not want_ver:
+            want_ver = str(row_val(node, "frp_version", "") or "").strip() or FRP_CLIENT_VERSION
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?", want_ver):
+            want_ver = FRP_CLIENT_VERSION
+        base_url = f"http://{self.headers.get('Host', '')}".strip().rstrip("/")
+        script = frpc_deploy_script(cfg, want_ver, panel_url=base_url, agent_token=str(user["token"] or ""), agent_plan_id=plan_id, agent_node_id=node_id)
         self.send_body(script.encode(), 200, "application/x-sh; charset=utf-8", {"Content-Disposition": 'attachment; filename="deploy-frpc.sh"'})
 
     def download_frps_example(self) -> None:

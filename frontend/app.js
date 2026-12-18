@@ -231,6 +231,42 @@ function absoluteUrl(path){
   return new URL(path, window.location.origin).toString();
 }
 
+function wireFrpcVersionInput(deployUrl, deployQuery, deployCmd){
+  const inp = document.querySelector('#cfgFrpcVersion');
+  const link = document.querySelector('#cfgDeployLink');
+  const cmd = document.querySelector('#cfgCmd');
+  if(!inp || !link) return;
+  const base = deployUrl;
+  const baseCmd = deployCmd || '';
+  const buildHref = () => {
+    const q = [];
+    if(deployQuery) q.push(deployQuery);
+    const ver = String(inp.value || '').trim();
+    if(ver) q.push('frp_version=' + encodeURIComponent(ver));
+    const sep = base.includes('?') ? '&' : '?';
+    return base + (q.length ? sep + q.join('&') : '');
+  };
+  const buildCmd = () => {
+    if(!baseCmd) return '';
+    const href = buildHref();
+    // baseCmd 形如 curl -fsSL 'URL' | sudo bash；用新 URL 替换其中的 URL
+    const m = baseCmd.match(/^(.*?')?(https?:\/\/\S+?)('?)(\s*\|.*)?$/);
+    if(!m) return baseCmd;
+    return baseCmd.replace(m[2], href);
+  };
+  const sync = () => {
+    link.setAttribute('href', buildHref());
+    if(cmd && baseCmd){
+      const c = buildCmd();
+      cmd.textContent = c;
+      const btn = cmd.parentElement && cmd.parentElement.querySelector('[data-copy-address]');
+      if(btn) btn.setAttribute('data-copy-address', c);
+    }
+  };
+  inp.addEventListener('input', sync);
+  sync();
+}
+
 function userDeployScriptUrl(user){
   if(!user || !user.token) return '';
   return absoluteUrl(`/config/deploy-frpc.sh?token=${encodeURIComponent(user.token)}`);
@@ -4091,11 +4127,13 @@ ${trafficLimit > 0 ? `<div class="tunnel-usage"><div class="tunnel-usage-label">
         <section class="card config-dl-card">
           <div class="section-title"><div><div class="section-kicker">DEPLOY</div><h2>${stIcon('script')}部署脚本</h2></div></div>
           <p class="muted small">在客户端服务器上执行，自动安装 frpc、写入配置并注册服务。</p>
-          <a class="config-option" data-cfg="deploy" data-token="${esc(data.user?.token || '')}" href="${esc(deployUrl)}${deployUrl.includes('?') ? '&' : '?'}${deployQuery}"><span class="config-option-icon">${QICON_TUNNEL}</span><span class="config-option-copy"><b>下载 deploy-frpc.sh</b><small>一键安装并启动 frpc</small></span></a>
+          <div class="frpc-version-row"><label>frpc 版本</label><input id="cfgFrpcVersion" placeholder="留空用默认版本，如 0.66.0" value=""></div>
+          <a class="config-option" id="cfgDeployLink" data-cfg="deploy" data-token="${esc(data.user?.token || '')}" href="${esc(deployUrl)}${deployUrl.includes('?') ? '&' : '?'}${deployQuery}"><span class="config-option-icon">${QICON_TUNNEL}</span><span class="config-option-copy"><b>下载 deploy-frpc.sh</b><small>一键安装并启动 frpc，内置同步 agent</small></span></a>
           ${deployCmd ? `<div class="copy-line"><code id="cfgCmd" data-base="${esc(deployCmd)}">${esc(deployCmd)}${deployQuery ? (deployCmd.includes('?') ? '&' : '?') + deployQuery : ''}</code><button type="button" class="copy-inline" data-copy-address="${esc(deployCmd)}${deployQuery ? (deployCmd.includes('?') ? '&' : '?') + deployQuery : ''}">复制</button></div>` : ''}
         </section>
       </div>
       <section class="card config-tip"><p class="muted small">想看/改具体内容？去 <button type="button" class="link-btn" onclick="loadDashboard('editor')">在线配置</button>，那里会根据你当前的隧道自动生成 frpc.toml。</p></section>`, 'dashboard-config', '配置下载');
+    wireFrpcVersionInput(deployUrl, deployQuery, deployCmd);
     return;
   }
   if(view === 'editor'){

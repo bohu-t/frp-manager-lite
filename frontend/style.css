@@ -2725,3 +2725,8 @@ html[data-theme="dark"] .docs-card .docs-body{color:#e2e8f0}
 #nodes th,#nodes td{padding:9px 8px}
 #nodes .node-actions{gap:4px}
 #nodes .node-actions .node-action{min-width:0;padding:4px 6px}
+
+/* 配置下载页：frpc 版本输入行 */
+.frpc-version-row{display:flex;align-items:center;gap:8px;margin:8px 0 4px}
+.frpc-version-row label{margin:0;font-size:12px;color:var(--muted);white-space:nowrap}
+.frpc-version-row input{flex:1;min-width:0;min-height:32px;padding:5px 8px;font-size:13px}
