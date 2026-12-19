@@ -351,10 +351,102 @@ else
   err "面板返回：${API_RESP}"
 fi
 
+# 安装前先卸载旧安装：停用旧 frps / fml-agent / 端口限速同步的 systemd 单元并移除 unit 文件；
+# 不删除数据目录与旧 frps 配置（frps 仍会按后面逻辑复用或重装）。
+uninstall_old_install() {
+  if ! command -v systemctl >/dev/null 2>&1; then
+    return 0
+  fi
+  local found=0 unit svc pid cg
+  local old_units=()
+
+  # 1) 正在运行的 frps 进程所属的 systemd 单元
+  if command -v pgrep >/dev/null 2>&1; then
+    for pid in $(pgrep -x frps 2>/dev/null || true); do
+      cg="$(cat "/proc/${pid}/cgroup" 2>/dev/null || true)"
+      for part in $(echo "$cg" | tr '/' '\n'); do
+        case "$part" in
+          *.service) old_units+=("$part") ;;
+        esac
+      done
+    done
+  fi
+
+  # 2) /etc/systemd/system 下旧的 frps / fml-agent / fml-port-rate-limit 单元
+  local f base
+  for f in /etc/systemd/system/frps.service /etc/systemd/system/frps-*.service \
+           /etc/systemd/system/fml-agent-*.service \
+           /etc/systemd/system/fml-port-rate-limit-*.service \
+           /etc/systemd/system/fml-port-rate-limit-*.timer; do
+    [[ -f "$f" ]] || continue
+    base="$(basename "$f")"
+    old_units+=("$base")
+  done
+
+  # 去重
+  local dedup=() seen
+  for unit in "${old_units[@]}"; do
+    seen=0
+    for svc in "${dedup[@]}"; do
+      [[ "$svc" == "$unit" ]] && { seen=1; break; }
+    done
+    [[ "$seen" == "0" ]] && dedup+=("$unit")
+  done
+  old_units=("${dedup[@]}")
+
+  for unit in "${old_units[@]}"; do
+    found=1
+    svc="${unit%.service}"
+    log "发现旧安装：${unit}，先停用并移除"
+    systemctl stop "${unit}" >/dev/null 2>&1 || true
+    systemctl disable "${unit}" >/dev/null 2>&1 || true
+    if [[ -f "/etc/systemd/system/${unit}" ]]; then
+      rm -f "/etc/systemd/system/${unit}"
+    fi
+    # 单元可能通过 enable 建立了软链，一并清理
+    rm -f "/etc/systemd/system/multi-user.target.wants/${unit}" 2>/dev/null || true
+    rm -f "/etc/systemd/system/timers.target.wants/${unit}" 2>/dev/null || true
+  done
+
+  # 3) 按名字（无 .service 后缀）调用 systemctl 时的遗漏
+  for svc in frps frps.service; do
+    if systemctl is-active --quiet "$svc" 2>/dev/null || systemctl is-enabled --quiet "$svc" 2>/dev/null; then
+      systemctl stop "$svc" >/dev/null 2>&1 || true
+      systemctl disable "$svc" >/dev/null 2>&1 || true
+      found=1
+    fi
+  done
+
+  # 4) 旧 agent 配置与状态：卸载时一并清掉，避免残留旧 service 名
+  if [[ -f /etc/fml-agent.json ]]; then
+    rm -f /etc/fml-agent.json
+    found=1
+    log "已清理旧 /etc/fml-agent.json"
+  fi
+  rm -rf /var/lib/fml-agent 2>/dev/null || true
+
+  # 5) 旧限速同步的 iptables 链与 qdisc（尽力而为）
+  if command -v iptables >/dev/null 2>&1; then
+    iptables -t mangle -D OUTPUT -j FML_RATE_LIMIT >/dev/null 2>&1 || true
+    iptables -t mangle -F FML_RATE_LIMIT >/dev/null 2>&1 || true
+    iptables -t mangle -X FML_RATE_LIMIT >/dev/null 2>&1 || true
+  fi
+
+  if [[ "$found" == "1" ]]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    log "旧安装已卸载，开始安装新版本"
+  else
+    log "未发现旧安装，直接安装"
+  fi
+}
+
 # ── 第 5 步：安装 frps ────────────────────────────────────
 
 echo ''
 echo -e "${CYAN}━━━ 第 5 步：安装 frps ━━━${NC}"
+
+# 安装前先检查旧安装并卸载（停旧服务、移除旧 unit），再继续安装
+uninstall_old_install
 
 FRPS_DIR="/opt/frps-${NODE_SLUG}"
 SERVICE_NAME="frps-${NODE_SLUG}"
