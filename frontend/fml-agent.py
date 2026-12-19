@@ -141,6 +141,37 @@ def run(cmd, timeout=30):
         return 1, str(e)
 
 
+def detect_frps_service(suggested, frps_dir):
+    """定位本机 frps 的 systemd 单元名：优先用配置值，不存在时探测。"""
+    cands = []
+    if suggested:
+        cands.append(str(suggested))
+    cands += ["frps", "frps.service"]
+    try:
+        for pid in (d for d in os.listdir("/proc") if d.isdigit()):
+            try:
+                cg = open(f"/proc/{pid}/cgroup").read()
+            except Exception:
+                continue
+            for part in cg.replace("\n", "/").split("/"):
+                part = part.strip()
+                if part.endswith(".service") and "frps" in part.lower() and part not in cands:
+                    cands.append(part)
+    except Exception:
+        pass
+    for obj in ("frps.service", "frps"):
+        if obj not in cands:
+            cands.append(obj)
+    for name in cands:
+        code, _ = run(["systemctl", "status", name], timeout=8)
+        if code in (0, 3):
+            return name
+        code, _ = run(["systemctl", "is-active", "--quiet", name], timeout=8)
+        if code in (0, 3):
+            return name
+    return str(suggested or "frps")
+
+
 def verify_config(frps_bin, path):
     if not frps_bin:
         return True, ""
@@ -158,6 +189,8 @@ def apply_config(cfg, state):
     config_path = state.get("config_path") or cfg.get("config_path") or DEFAULTS["config_path"]
     frps_dir = state.get("frps_dir") or cfg.get("frps_dir") or DEFAULTS["frps_dir"]
     service = state.get("service") or cfg.get("service") or DEFAULTS["service"]
+    service = detect_frps_service(service, frps_dir)
+    state["service"] = service
     # 优先本地记录的路径（install 时探测到的实际位置）
     old_text = ""
     if os.path.isfile(config_path):
@@ -197,6 +230,12 @@ def apply_config(cfg, state):
     # 重启 frps 服务（systemd 优先；否则尝试进程重启由 systemd 之外方式不支持 → 报错）
     code, out = run(["systemctl", "restart", service], timeout=30)
     if code != 0:
+        alt = detect_frps_service(DEFAULTS["service"], frps_dir)
+        if alt != service:
+            service = alt
+            state["service"] = alt
+            code, out = run(["systemctl", "restart", service], timeout=30)
+    if code != 0:
         # 回滚配置并再次重启
         if os.path.isfile(f"{config_path}.bak1"):
             try:
@@ -229,7 +268,8 @@ def collect_report(frps_dir, service):
             m = re.search(r"([0-9]+\.[0-9]+\.[0-9]+)", out)
             if m:
                 rep["frps_version"] = m.group(1)
-    code, _ = run(["systemctl", "is-active", "--quiet", service], timeout=8)
+    svc = detect_frps_service(service, frps_dir)
+    code, _ = run(["systemctl", "is-active", "--quiet", svc], timeout=8)
     rep["frps_running"] = (code == 0)
     # 监听端口
     try:
