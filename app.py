@@ -1770,6 +1770,16 @@ def validate_node_vhost_ports(server_port: int, port_start: int, port_end: int, 
             raise ValueError(f"vhost {name} 端口不能落在用户端口池 {port_start}-{port_end} 内")
 
 
+def ensure_tunnel_name_free(conn: sqlite3.Connection, node_id: int, name: str, exclude_id: int = 0) -> None:
+    """同一节点（同一 frps）内隧道名必须唯一：frpc proxy name 相同会互相覆盖/拒绝。"""
+    row = conn.execute(
+        "SELECT id FROM tunnels WHERE node_id=? AND name=? AND id!=?",
+        (node_id, name, int(exclude_id or 0)),
+    ).fetchone()
+    if row:
+        raise ValueError(f"该节点已存在同名隧道「{name}」，请更换名称")
+
+
 def ensure_node_protocol_allowed(conn: sqlite3.Connection, node_id: int, proxy_type: str) -> None:
     """节点级协议白名单强制校验：创建/改协议都必须在节点白名单内。"""
     row = conn.execute("SELECT protocols FROM nodes WHERE id=?", (node_id,)).fetchone()
@@ -7304,6 +7314,7 @@ class Handler(BaseHTTPRequestHandler):
                 node_allowed = node_protocols_of(node)
                 reserved_ports: set[int] = set()
                 for item in parsed:
+                    ensure_tunnel_name_free(conn, int(target["node_id"]), item["name"])
                     remote_port = int(item["remote_port"] or 0)
                     proxy_type = str(item["proxy_type"])
                     if proxy_type not in node_allowed:
@@ -9290,6 +9301,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not node_row or not int(node_row["active"] or 0):
                     raise ValueError("实例所在节点不存在或已停用")
                 ensure_node_protocol_allowed(conn, node_id, proxy_type)
+                ensure_tunnel_name_free(conn, node_id, name)
                 if plan_id:
                     ok_plan = conn.execute(
                         "SELECT 1 FROM user_plans WHERE id=? AND user_id=? AND node_id=? AND status='active'",
@@ -9390,6 +9402,7 @@ class Handler(BaseHTTPRequestHandler):
                 # 一旦切换协议，新协议必须在该节点白名单内。
                 if proxy_type != str(t["proxy_type"] or ""):
                     ensure_node_protocol_allowed(conn, node_id, proxy_type)
+                ensure_tunnel_name_free(conn, node_id, name, int(t["id"]))
                 if proxy_type in SECRET_KEY_PROXY_TYPES and not secret_key:
                     secret_key = t["secret_key"] or secrets.token_urlsafe(16)
                 if proxy_type in REMOTE_PORT_PROXY_TYPES:
