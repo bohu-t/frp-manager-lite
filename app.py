@@ -3517,6 +3517,10 @@ def init_db() -> None:
         host_cols = {r["name"] for r in conn.execute("PRAGMA table_info(hosts)").fetchall()}
         if "deploy_token" not in host_cols:
             conn.execute("ALTER TABLE hosts ADD COLUMN deploy_token TEXT NOT NULL DEFAULT ''")
+        if "frp_channel" not in host_cols:
+            conn.execute("ALTER TABLE hosts ADD COLUMN frp_channel TEXT NOT NULL DEFAULT 'stable'")
+        if "frp_version" not in host_cols:
+            conn.execute("ALTER TABLE hosts ADD COLUMN frp_version TEXT NOT NULL DEFAULT ''")
         ticket_cols = {r["name"] for r in conn.execute("PRAGMA table_info(tickets)").fetchall()}
         if "host_id" not in ticket_cols:
             conn.execute("ALTER TABLE tickets ADD COLUMN host_id INTEGER NOT NULL DEFAULT 0")
@@ -6473,6 +6477,8 @@ def host_public(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> dic
         "reviewed_at": int(row["reviewed_at"] or 0),
         "expires_at": int(row_val(row, "expires_at", 0) or 0),
         "created_at": int(row["created_at"] or 0),
+        "frp_channel": str(row_val(row, "frp_channel", "stable") or "stable"),
+        "frp_version": str(row_val(row, "frp_version", "") or ""),
     }
 
 
@@ -6625,6 +6631,32 @@ def create_host_application(user: sqlite3.Row, data: dict[str, Any]) -> tuple[bo
         return False, "请填写带宽（Mbps，必须大于 0）", {}
     if monthly <= 0:
         return False, "请填写月流量（GB，必须大于 0）", {}
+    # 协议与 vhost 端口：和「新增节点」向导一致，可选传入
+    try:
+        vhost_http_port = int(data.get("vhost_http_port", 0) or 0)
+        vhost_https_port = int(data.get("vhost_https_port", 0) or 0)
+    except (TypeError, ValueError):
+        return False, "vhost 端口格式不正确", {}
+    raw_protocols = data.get("protocols")
+    if isinstance(raw_protocols, str):
+        raw_protocols = [p.strip() for p in raw_protocols.split(",") if p.strip()]
+    try:
+        validate_node_vhost_ports(server_port, port_start, port_end, vhost_http_port, vhost_https_port)
+    except ValueError as ve:
+        return False, str(ve), {}
+    protocols = normalize_node_protocols(raw_protocols if raw_protocols is not None else NODE_DEFAULT_PROTOCOLS, vhost_http_port, vhost_https_port)
+    if not protocols:
+        return False, "至少开放一种协议", {}
+    if ("http" in protocols or "tcpmux" in protocols) and not vhost_http_port:
+        return False, "开放 http/tcpmux 需先填写 vhost HTTP 端口（frps vhostHTTPPort）", {}
+    if "https" in protocols and not vhost_https_port:
+        return False, "开放 https 需先填写 vhost HTTPS 端口（frps vhostHTTPSPort）", {}
+    frp_channel = str(data.get("frp_channel", "stable") or "stable").strip().lower()
+    if frp_channel not in ("stable", "latest", "custom"):
+        frp_channel = "stable"
+    frp_version = str(data.get("frp_version", "") or "").strip()[:32]
+    if frp_channel == "custom" and not frp_version:
+        return False, "请填写自定义 frp 版本号", {}
     with db() as conn:
         pending = conn.execute("SELECT COUNT(*) FROM hosts WHERE user_id=? AND status IN ('pending','pending_node')", (user["id"],)).fetchone()[0]
         if pending >= 5:
@@ -6635,18 +6667,26 @@ def create_host_application(user: sqlite3.Row, data: dict[str, Any]) -> tuple[bo
             suffix += 1
             node_name = f"{name}-{suffix}"
         node_token = secrets.token_urlsafe(24)
+        # 协议：tcp/udp/stcp/xtcp 直接保存；http/https/tcpmux 需探测 vhost 监听，探测不到先记 pending
+        plain_protocols = [p for p in protocols if p not in NODE_PROTOCOL_VHOST_PORTS]
+        vhost_requested = [p for p in protocols if p in NODE_PROTOCOL_VHOST_PORTS]
+        enabled_vhost, pending_vhost = settle_requested_vhost_protocols(server_addr, vhost_requested, vhost_http_port, vhost_https_port)
+        chosen_protocols = [p for p in NODE_PROTOCOL_CHOICES if p in plain_protocols or p in enabled_vhost]
+        if not chosen_protocols:
+            chosen_protocols = ["tcp"]
         cur = conn.execute(
-            "INSERT INTO nodes(region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, active, note, created_at, owner_id, expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO nodes(region, name, server_addr, server_port, auth_token, port_start, port_end, web_port, dashboard_url, dashboard_user, dashboard_password, bandwidth_mbps, monthly_traffic_bytes, active, note, created_at, owner_id, expires_at, protocols, vhost_http_port, vhost_https_port, vhost_pending) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (region, node_name, server_addr, server_port, node_token, port_start, port_end, 0, "", "", "",
-             bandwidth, int(monthly * 1024 ** 3), 0, f"托管：{user['username']} / {note}".strip(), now(), int(user["id"]), expires_at))
+             bandwidth, int(monthly * 1024 ** 3), 0, f"托管：{user['username']} / {note}".strip(), now(), int(user["id"]), expires_at,
+             json.dumps(chosen_protocols), vhost_http_port, vhost_https_port, json.dumps(pending_vhost)))
         node_id = int(cur.lastrowid)
         conn.executemany("INSERT OR IGNORE INTO ports(node_id, port, created_at) VALUES(?,?,?)",
                          [(node_id, p, now()) for p in range(port_start, port_end + 1)])
         deploy_token = secrets.token_urlsafe(24)
         conn.execute(
-            "INSERT INTO hosts(user_id, username, name, region, server_addr, server_port, port_start, port_end, bandwidth_mbps, monthly_traffic_gb, cpu, memory, disk, note, status, node_id, deploy_token, created_at, updated_at, expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO hosts(user_id, username, name, region, server_addr, server_port, port_start, port_end, bandwidth_mbps, monthly_traffic_gb, cpu, memory, disk, note, status, node_id, deploy_token, created_at, updated_at, expires_at, frp_channel, frp_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (user["id"], user["username"], name, region, server_addr, server_port, port_start, port_end,
-             bandwidth, monthly, "", "", "", note, "pending_node", node_id, deploy_token, now(), now(), expires_at))
+             bandwidth, monthly, "", "", "", note, "pending_node", node_id, deploy_token, now(), now(), expires_at, frp_channel, frp_version))
         host_id = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
         summary = (
             f"<p>母鸡：{name}（{region}）</p>"
@@ -6664,6 +6704,8 @@ def create_host_application(user: sqlite3.Row, data: dict[str, Any]) -> tuple[bo
         "deploy_token": deploy_token, "auth_token": node_token,
         "region": region, "server_addr": server_addr, "server_port": server_port,
         "port_start": port_start, "port_end": port_end, "bandwidth_mbps": bandwidth,
+        "protocols": chosen_protocols, "vhost_http_port": vhost_http_port, "vhost_https_port": vhost_https_port,
+        "vhost_pending": pending_vhost, "frp_channel": frp_channel, "frp_version": frp_version,
     }
 
 
@@ -7007,9 +7049,34 @@ class Handler(BaseHTTPRequestHandler):
             if host_apply is not None:
                 node_id = int(host_apply["node_id"] or 0)
                 if node_id:
+                    vhost_http_port = int(data.get("vhost_http_port", 0) or 0)
+                    vhost_https_port = int(data.get("vhost_https_port", 0) or 0)
                     with db() as conn:
-                        conn.execute("UPDATE nodes SET server_addr=?, server_port=?, active=0 WHERE id=?",
-                                     (server_addr or host_apply["server_addr"], server_port, node_id))
+                        existing_node = conn.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+                        cur_http = int(existing_node["vhost_http_port"] or 0) if existing_node is not None else 0
+                        cur_https = int(existing_node["vhost_https_port"] or 0) if existing_node is not None else 0
+                        if not cur_http:
+                            cur_http = vhost_http_port
+                        if not cur_https:
+                            cur_https = vhost_https_port
+                        client_protocols = data.get("protocols")
+                        try:
+                            if client_protocols is not None:
+                                base_protos = normalize_node_protocols(client_protocols, cur_http, cur_https)
+                            else:
+                                base_protos = []
+                            enabled_vhost, pending_vhost = settle_requested_vhost_protocols(
+                                server_addr or host_apply["server_addr"],
+                                [p for p in base_protos if p in NODE_PROTOCOL_VHOST_PORTS],
+                                cur_http, cur_https)
+                            plain = [p for p in base_protos if p not in NODE_PROTOCOL_VHOST_PORTS]
+                            chosen_all = [p for p in NODE_PROTOCOL_CHOICES if p in plain or p in enabled_vhost]
+                            conn.execute("UPDATE nodes SET server_addr=?, server_port=?, active=0, vhost_http_port=?, vhost_https_port=?, protocols=COALESCE(NULLIF(?, ''), protocols), vhost_pending=? WHERE id=?",
+                                         (server_addr or host_apply["server_addr"], server_port, cur_http, cur_https,
+                                          json.dumps(chosen_all) if chosen_all else "", json.dumps(pending_vhost), node_id))
+                        except Exception:
+                            conn.execute("UPDATE nodes SET server_addr=?, server_port=?, active=0 WHERE id=?",
+                                         (server_addr or host_apply["server_addr"], server_port, node_id))
                         conn.execute("UPDATE hosts SET status='pending', updated_at=? WHERE id=?", (now(), int(host_apply["id"])))
                         notify_admins_tpl(conn, "host_submitted", "hosts", name=str(host_apply["name"]), username=str(host_apply["username"]))
                 self.send_json({"ok": True, "message": "母鸡已接入平台，已提交管理员审核", "node_id": int(host_apply["node_id"] or 0)})
