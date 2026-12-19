@@ -105,36 +105,46 @@ function appDialog(opts){
     const old = document.getElementById(id);
     if(old) old.remove();
     const inputHtml = opts.input
-      ? `<div class="input-group"><label class="input-label">${esc(opts.inputLabel || '')}</label><input id="appDialogInput" class="input-ios" value="${esc(opts.inputValue || '')}"></div>`
+      ? `<div class="input-group"><label class="input-label" for="appDialogInput">${esc(opts.inputLabel || '')}</label><input id="appDialogInput" class="input-ios" value="${esc(opts.inputValue || '')}"></div>`
       : '';
     const cancelBtn = opts.cancelText === null ? '' : `<button type="button" class="secondary" id="appDialogCancel">${esc(opts.cancelText || '取消')}</button>`;
-    document.body.insertAdjacentHTML('beforeend', `<div class="modal-backdrop" id="${id}" role="dialog" aria-modal="true">
+    document.body.insertAdjacentHTML('beforeend', `<div class="modal-backdrop modal-center" id="${id}" role="dialog" aria-modal="true" aria-labelledby="appDialogTitle">
       <section class="modal-page card app-dialog">
-        <div class="section-title modal-title"><div><h2>${esc(opts.title || '提示')}</h2></div></div>
+        <div class="section-title modal-title"><div><h2 id="appDialogTitle">${esc(opts.title || '提示')}</h2></div></div>
         <p class="app-dialog-message">${esc(opts.message || '').replace(/\n/g, '<br>')}</p>
         ${inputHtml}
         <div class="form-actions app-dialog-actions">${cancelBtn}<button type="button" id="appDialogOk" class="${opts.danger ? 'danger' : ''}">${esc(opts.okText || '确定')}</button></div>
       </section>
     </div>`);
     const modal = document.getElementById(id);
+    const prevFocus = document.activeElement;
+    let done = false;
     const finish = (ok) => {
+      if(done) return;
+      done = true;
       const inp = modal.querySelector('#appDialogInput');
       const value = inp ? inp.value : '';
+      document.removeEventListener('keydown', onKey);
       modal.remove();
+      if(prevFocus && prevFocus.focus) try{ prevFocus.focus(); }catch(e){}
       resolve({ ok, value });
     };
-    modal.querySelector('#appDialogOk').onclick = () => finish(true);
+    const onKey = (e) => { if(e.key === 'Escape') finish(false); };
+    document.addEventListener('keydown', onKey);
+    const okBtn = modal.querySelector('#appDialogOk');
     const cancel = modal.querySelector('#appDialogCancel');
+    okBtn.onclick = () => finish(true);
     if(cancel) cancel.onclick = () => finish(false);
     modal.addEventListener('click', (e) => { if(e.target === modal) finish(false); });
     const inp = modal.querySelector('#appDialogInput');
     if(inp){
       inp.focus(); inp.select();
       inp.onkeydown = (e) => { if(e.key === 'Enter'){ e.preventDefault(); finish(true); } };
+    } else if(opts.danger && cancel){
+      cancel.focus();
+    } else {
+      okBtn.focus();
     }
-    if(!inp && opts.danger && cancel){ cancel.focus(); }
-    const onKey = (e) => { if(e.key === 'Escape'){ document.removeEventListener('keydown', onKey); finish(false); } };
-    document.addEventListener('keydown', onKey);
   });
 }
 async function appConfirm(message, opts){
@@ -813,7 +823,7 @@ async function submitPasswordChange(form, onDone){
   }catch(err){ show(err.message, true); }
 }
 function adminPwdModalHtml(){
-  return `<div id="pwdModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pwdModalTitle" onclick="if(event.target===this)closePwdModal()">
+  return `<div id="pwdModal" class="modal-backdrop modal-center hidden" role="dialog" aria-modal="true" aria-labelledby="pwdModalTitle" onclick="if(event.target===this)closePwdModal()">
       <section class="modal-page card admin-frpc-modal">
         <div class="section-title modal-title"><div><h2 id="pwdModalTitle">修改登录密码</h2><p>修改当前管理员账号的登录密码，下次登录请使用新密码。</p></div><button type="button" class="secondary modal-close" onclick="closePwdModal()" aria-label="关闭">关闭 ×</button></div>
         <form id="pwdForm" class="grid">${passwordFieldsHtml()}<div class="form-actions" style="grid-column:1/-1"><button type="submit">保存新密码</button><button type="button" class="secondary" onclick="closePwdModal()">取消</button></div></form>
@@ -1002,10 +1012,10 @@ function notifModalHtml(){
         <div class="ann-body">${ticketBodyHtml(a.content)}</div>
       </div>
     </article>`).join('')}</div>` : '<div class="notif-empty">暂无系统公告</div>';
-  return `<div class="modal-backdrop" id="notifModal" role="dialog" aria-modal="true" onclick="if(event.target===this)closeNotifModal()">
+  return `<div class="modal-backdrop modal-center" id="notifModal" role="dialog" aria-modal="true" aria-labelledby="notifModalTitle" onclick="if(event.target===this)closeNotifModal()">
     <section class="modal-page card notif-modal">
       <div class="notif-head-bar">
-        <div class="notif-head-title">${stIcon('bell')}<h2>系统公告</h2></div>
+        <div class="notif-head-title">${stIcon('bell')}<h2 id="notifModalTitle">系统公告</h2></div>
         <button type="button" class="notif-close" onclick="closeNotifModal()" aria-label="关闭">×</button>
       </div>
       <nav class="seg-tabs notif-tabs">
@@ -1476,9 +1486,9 @@ async function buyPlan(planId){
       <input type="radio" name="buyNode" value="${Number(n.id)}"${String(n.id) === current || (!current && i === 0) ? ' checked' : ''}>
       <span class="node-pick-body"><b>${esc(n.region || '')} / ${esc(n.name || '')}</b><small>${esc(n.server_addr || '')} · 空闲端口 ${Number(n.free_count || 0)}</small></span>
     </label>`).join('');
-  const html = `<div class="modal-backdrop" id="buyPlanModal" role="dialog" aria-modal="true" onclick="if(event.target===this)closeBuyPlan()">
+  const html = `<div class="modal-backdrop modal-center" id="buyPlanModal" role="dialog" aria-modal="true" aria-labelledby="buyPlanTitle" onclick="if(event.target===this)closeBuyPlan()">
     <section class="modal-page card">
-      <div class="section-title modal-title"><div><h2>选择接入实例</h2><p>套餐：${esc(plan.name || '')} · ¥${fmtPts(plan.price)}</p></div><button type="button" class="secondary modal-close" onclick="closeBuyPlan()">关闭 ×</button></div>
+      <div class="section-title modal-title"><div><h2 id="buyPlanTitle">选择接入实例</h2><p>套餐：${esc(plan.name || '')} · ¥${fmtPts(plan.price)}</p></div><button type="button" class="secondary modal-close" onclick="closeBuyPlan()">关闭 ×</button></div>
       <div class="node-pick-list">${options}</div>
       <p class="muted small">购买后 10 分钟内、且套餐端口未产生流量，可全额退订；超过 10 分钟按剩余比例退款并扣除手续费。</p>
       <p class="muted small">购买后仍可在「可用实例」页更换实例（套餐有效期内，且需先清空该账号的隧道）。</p>
@@ -1650,9 +1660,9 @@ function renderHostWizard(){
   }
   const old = document.querySelector('#hostFormModal');
   if(old) old.remove();
-  document.body.insertAdjacentHTML('beforeend', `<div class="modal-backdrop" id="hostFormModal" role="dialog" aria-modal="true" onclick="if(event.target===this)closeHostForm()">
+  document.body.insertAdjacentHTML('beforeend', `<div class="modal-backdrop modal-center" id="hostFormModal" role="dialog" aria-modal="true" aria-labelledby="hostFormTitle" onclick="if(event.target===this)closeHostForm()">
     <section class="modal-page card host-wizard">
-      <div class="section-title modal-title"><div><h2>添加母鸡</h2><p>四步完成：阅读准则、填写信息、设置套餐、接入平台</p></div><button type="button" class="secondary modal-close" onclick="closeHostForm()">关闭 ×</button></div>
+      <div class="section-title modal-title"><div><h2 id="hostFormTitle">添加母鸡</h2><p>四步完成：阅读准则、填写信息、设置套餐、接入平台</p></div><button type="button" class="secondary modal-close" onclick="closeHostForm()">关闭 ×</button></div>
       ${hostWizardStepper(step)}
       ${body}
     </section>
@@ -1804,7 +1814,7 @@ function userNotifyCardHtml(){
       <input type="hidden" name="notify_type" id="userNotifyType" value="${esc(cur)}">
       <div class="notify-row notify-row-block"><div class="notify-row-label"><label>接收哪些事件</label></div><div class="notify-row-control" style="justify-content:flex-start;flex-wrap:wrap;gap:10px 18px">${eventRows || '<span class="muted small">暂无可选事件</span>'}</div></div>
       <div class="form-actions"><button type="submit">保存设置</button><button type="button" class="secondary" onclick="testUserNotify()">发送测试</button></div>
-      <div id="userNotifyConfigModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="userNotifyConfigTitle" onclick="if(event.target===this)closeUserNotifyConfig()">
+      <div id="userNotifyConfigModal" class="modal-backdrop modal-center hidden" role="dialog" aria-modal="true" aria-labelledby="userNotifyConfigTitle" onclick="if(event.target===this)closeUserNotifyConfig()">
         <section class="modal-page card notify-config-modal" style="width:min(720px,100%)">
           <div class="section-title modal-title"><div><h2 id="userNotifyConfigTitle">渠道配置</h2><p>填写该渠道的参数，点「保存设置」后生效。</p></div><button type="button" class="secondary modal-close" onclick="closeUserNotifyConfig()">关闭 ×</button></div>
           <div class="notify-config">${groups}</div>
@@ -2424,25 +2434,47 @@ async function loadAdminAnnouncements(){
   catch(err){ if(err.message === 'unauthorized') return renderLogin(); show(err.message, true); return; }
   const rows = list.map((a, i) => `<tr><td>${i + 1}</td><td><b>${esc(a.title)}</b></td><td>${esc(String(a.content || '').replace(/<[^>]+>/g, '').slice(0, 60))}</td><td><span class="status-badge ${a.kind === 'notice' ? 'tk-processing' : 'tk-closed'}"><i></i>${a.kind === 'notice' ? '通知' : '公告'}</span></td><td><span class="status-badge ${a.active ? 'ok' : 'bad'}"><i></i>${a.active ? '展示中' : '已下架'}</span></td><td>${fmtTs(a.created_at)}</td><td class="actions node-actions">${a.active ? `<button class="node-action node-action-danger" onclick="deleteAnnouncement(${a.id})">下架</button>` : '<span class="muted small">—</span>'}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">暂无公告</td></tr>';
   app.innerHTML = appLayoutHtml(`
-    <div class="ov-page-head"><div><span class="section-kicker">ANNOUNCEMENTS</span><h1>系统公告</h1><p>发布后会显示在用户的「通知中心 › 系统公告」</p></div></div>
-    <section class="card"><div class="section-title"><div><h2>${stIcon('bell')}发布公告</h2></div></div>
-      <form id="annForm" class="ann-form">
-        <label class="ann-field"><span>发布类型</span><select name="kind"><option value="announcement">系统公告（展示在公告页签）</option><option value="notice">通知（推送到用户通知列表）</option></select></label>
-        <label class="ann-field"><span>标题</span><input name="title" maxlength="120" placeholder="例如：平台维护通知" required></label>
-        <label class="ann-field ann-content"><span>内容</span><textarea name="content" rows="4" required placeholder="支持简单格式文本"></textarea></label>
-        <div class="ann-actions"><button type="submit">发布</button></div>
-      </form>
-    </section>
+    <div class="ov-page-head"><div><span class="section-kicker">ANNOUNCEMENTS</span><h1>系统公告</h1><p>发布后会显示在用户的「通知中心 › 系统公告」</p></div><button type="button" onclick="openAnnModal()">发布公告</button></div>
     <section class="card"><div class="section-title"><div><h2>公告列表</h2><p>共 ${list.length} 条</p></div></div><div class="table-wrap"><table><thead><tr><th>序号</th><th>标题</th><th>内容</th><th>类型</th><th>状态</th><th>时间</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div></section>
+    ${annModalHtml()}
   `, 'admin-announcements', '公告');
+  initAnnModalForm();
+}
+
+function annModalHtml(compact){
+  return `<div id="annModal" class="modal-backdrop modal-center hidden" role="dialog" aria-modal="true" aria-labelledby="annModalTitle" onclick="if(event.target===this)closeAnnModal()">
+      <section class="modal-page card app-dialog" style="width:min(560px,100%);max-width:560px">
+        <div class="section-title modal-title"><div><h2 id="annModalTitle">${stIcon('bell')}发布公告</h2></div><button type="button" class="secondary modal-close" onclick="closeAnnModal()" aria-label="关闭">关闭 ×</button></div>
+        <form id="annForm" class="grid ann-form">
+          <div><label>发布类型</label><select name="kind"><option value="announcement">${compact ? '系统公告' : '系统公告（展示在公告页签）'}</option><option value="notice">${compact ? '通知' : '通知（推送到用户通知列表）'}</option></select></div>
+          <div><label>标题</label><input name="title" maxlength="120" placeholder="${compact ? '标题' : '例如：平台维护通知'}" required></div>
+          <div style="grid-column:1/-1"><label>内容</label><textarea name="content" rows="4" required placeholder="${compact ? '内容' : '支持简单格式文本'}"></textarea></div>
+          <div class="form-actions" style="grid-column:1/-1"><button type="submit">发布</button><button type="button" class="secondary" onclick="closeAnnModal()">取消</button></div>
+        </form>
+      </section>
+    </div>`;
+}
+function openAnnModal(){
+  const m = document.querySelector('#annModal');
+  if(!m) return;
+  const f = m.querySelector('#annForm');
+  if(f) f.reset();
+  m.classList.remove('hidden');
+  const first = m.querySelector('input[name="title"]');
+  if(first) setTimeout(() => first.focus(), 60);
+}
+function closeAnnModal(){ document.querySelector('#annModal')?.classList.add('hidden'); }
+function initAnnModalForm(){
   const form = document.querySelector('#annForm');
+  if(!form) return;
   form.onsubmit = async (e) => {
     e.preventDefault();
     try{
       const r = await api('/api/admin/announcements/save', {method:'POST', body:Object.fromEntries(new FormData(form))});
+      closeAnnModal();
       show(r.message || '已发布');
       const y = window.scrollY;
-      await loadAdminAnnouncements();
+      if(currentAdminSection === 'announcements') await loadAdminAnnouncements(); else await loadAdminOps();
       window.scrollTo(0, y);
     }catch(err){ show(err.message || '发布失败', true); }
   };
@@ -2471,51 +2503,57 @@ async function loadAdminOps(){
   app.innerHTML = appLayoutHtml(`
     <div class="ov-page-head"><div><span class="section-kicker">MAINTENANCE</span><h1>平台维护</h1><p>运维工具、系统公告与充值密钥</p></div></div>
 
-    
-
     <div class="maint-grid">
       <section class="card maint-panel">
-        <div class="section-title"><div><h2>${stIcon('bell')}系统公告</h2><p>发布后显示在用户通知中心</p></div><span class="section-count">${anns.length} 条</span></div>
-        <form id="annForm" class="maint-form">
-          <select name="kind"><option value="announcement">系统公告</option><option value="notice">通知</option></select>
-          <input name="title" maxlength="120" placeholder="标题" required>
-          <textarea name="content" rows="3" placeholder="内容" required></textarea>
-          <div class="maint-form-actions"><button type="submit">发布</button></div>
-        </form>
+        <div class="section-title"><div><h2>${stIcon('bell')}系统公告</h2><p>发布后显示在用户通知中心</p></div><button type="button" onclick="openAnnModal()">发布公告</button></div>
         <div class="maint-table"><table><thead><tr><th>#</th><th>公告</th><th>状态</th><th>时间</th><th>操作</th></tr></thead><tbody>${annRows}</tbody></table></div>
       </section>
 
       <section class="card maint-panel">
-        <div class="section-title"><div><h2>${stIcon('key')}充值密钥</h2><p>生成后发给用户充值余额</p></div><span class="section-count">可用 ${keys.filter(k => !k.used_by && k.active).length}</span></div>
-        <form id="rechargeKeyForm" class="maint-form">
-          <div class="maint-form-row">
-            <label><span>每枚金额（元）</span><input name="amount" type="number" min="0.01" step="0.01" value="100"></label>
-            <label><span>生成数量</span><input name="count" type="number" min="1" max="500" value="1"></label>
-            <label><span>有效期（天）</span><input name="duration_days" type="number" min="0" max="3650" value="0"></label>
-          </div>
-          <input name="note" placeholder="备注（订单号 / 客户名）">
-          <div class="maint-form-actions"><button type="submit">生成密钥</button></div>
-        </form>
+        <div class="section-title"><div><h2>${stIcon('key')}充值密钥</h2><p>生成后发给用户充值余额</p></div><button type="button" onclick="openRechargeKeyModal()">生成密钥</button></div>
         <div class="maint-table"><table><thead><tr><th>#</th><th>密钥</th><th>金额</th><th>状态</th><th>时间</th><th>操作</th></tr></thead><tbody>${keyRows}</tbody></table></div>
       </section>
     </div>
+    ${annModalHtml(true)}
+    ${rechargeKeyModalHtml()}
   `, 'admin-ops', '平台维护');
-  const annForm = document.querySelector('#annForm');
-  annForm.onsubmit = async (e) => {
+  initAnnModalForm();
+  initRechargeKeyModalForm();
+}
+
+function rechargeKeyModalHtml(){
+  return `<div id="rechargeKeyModal" class="modal-backdrop modal-center hidden" role="dialog" aria-modal="true" aria-labelledby="rechargeKeyModalTitle" onclick="if(event.target===this)closeRechargeKeyModal()">
+      <section class="modal-page card app-dialog" style="width:min(560px,100%);max-width:560px">
+        <div class="section-title modal-title"><div><h2 id="rechargeKeyModalTitle">${stIcon('key')}生成充值密钥</h2></div><button type="button" class="secondary modal-close" onclick="closeRechargeKeyModal()" aria-label="关闭">关闭 ×</button></div>
+        <form id="rechargeKeyForm" class="grid">
+          <div><label>每枚金额（元）</label><input name="amount" type="number" min="0.01" step="0.01" value="100" required></div>
+          <div><label>生成数量</label><input name="count" type="number" min="1" max="500" value="1" required></div>
+          <div><label>有效期（天）</label><input name="duration_days" type="number" min="0" max="3650" value="0"><span class="muted small">0 表示长期有效</span></div>
+          <div><label>备注</label><input name="note" placeholder="订单号 / 客户名"></div>
+          <div class="form-actions" style="grid-column:1/-1"><button type="submit">生成密钥</button><button type="button" class="secondary" onclick="closeRechargeKeyModal()">取消</button></div>
+        </form>
+      </section>
+    </div>`;
+}
+function openRechargeKeyModal(){
+  const m = document.querySelector('#rechargeKeyModal');
+  if(!m) return;
+  const f = m.querySelector('#rechargeKeyForm');
+  if(f) f.reset();
+  m.classList.remove('hidden');
+}
+function closeRechargeKeyModal(){ document.querySelector('#rechargeKeyModal')?.classList.add('hidden'); }
+function initRechargeKeyModalForm(){
+  const form = document.querySelector('#rechargeKeyForm');
+  if(!form) return;
+  form.onsubmit = async (e) => {
     e.preventDefault();
-    try{
-      const r = await api('/api/admin/announcements/save', {method:'POST', body:Object.fromEntries(new FormData(annForm))});
-      show(r.message || '已发布'); await loadAdminOps();
-    }catch(err){ show(err.message || '发布失败', true); }
-  };
-  const keyForm = document.querySelector('#rechargeKeyForm');
-  keyForm.onsubmit = async (e) => {
-    e.preventDefault();
-    const fd = new FormData(keyForm);
+    const fd = new FormData(form);
     const body = {amount: fd.get('amount'), count: fd.get('count'), note: fd.get('note'), expires_days: fd.get('duration_days')};
     try{
       const r = await api('/api/admin/recharge-keys/create', {method:'POST', body});
       const list = r.keys || [];
+      closeRechargeKeyModal();
       if(list.length) await copyText(list.join('\n'));
       await appAlert((r.message || '充值密钥已生成') + (list.length ? '\n已复制到剪贴板。' : ''), {title:'生成完成'});
       await loadAdminOps();
@@ -2539,31 +2577,11 @@ async function loadAdminRecharge(){
       <td class="actions node-actions">${k.used_by ? '<span class="muted small">已使用</span>' : `<button type="button" class="node-action" onclick="rechargeKeyToggle(${k.id})">${k.active ? '停用' : '启用'}</button><button type="button" class="node-action node-action-danger" onclick="rechargeKeyDelete(${k.id})">删除</button>`}</td>
     </tr>`).join('') || '<tr><td colspan="7" class="muted">还没有充值密钥</td></tr>';
   app.innerHTML = appLayoutHtml(`
-    <div class="ov-page-head"><div><span class="section-kicker">RECHARGE KEYS</span><h1>充值密钥</h1><p>生成后发给用户，用户在「账单与充值」页兑换；每枚只能使用一次</p></div><span class="section-count">可用 ${keys.filter(k => !k.used_by && k.active).length}</span></div>
-    <section class="card"><div class="section-title"><div><h2>${stIcon('key')}生成密钥</h2></div></div>
-      <form id="rechargeKeyForm" class="grid">
-        <div><label>每枚金额（元）</label><input name="amount" type="number" value="100" min="0.01" step="0.01"></div>
-        <div><label>生成数量</label><input name="count" type="number" value="1" min="1" max="500"></div>
-        <div><label>有效期（天）</label><input name="duration_days" type="number" value="0" min="0" max="3650"><span class="muted small">0 表示长期有效</span></div>
-        <div><label>备注</label><input name="note" placeholder="订单号/客户名"></div>
-        <div class="form-actions" style="grid-column:1/-1;justify-content:flex-end"><button>生成充值密钥</button></div>
-      </form>
-    </section>
+    <div class="ov-page-head"><div><span class="section-kicker">RECHARGE KEYS</span><h1>充值密钥</h1><p>生成后发给用户，用户在「账单与充值」页兑换；每枚只能使用一次</p></div><div class="row" style="gap:10px"><span class="section-count">可用 ${keys.filter(k => !k.used_by && k.active).length}</span><button type="button" onclick="openRechargeKeyModal()">生成密钥</button></div></div>
     <section class="card"><div class="section-title"><div><h2>密钥列表</h2><p>共 ${keys.length} 条</p></div></div><div class="table-wrap"><table><thead><tr><th>序号</th><th>密钥</th><th>金额</th><th>备注</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div></section>
+    ${rechargeKeyModalHtml()}
   `, 'admin-recharge', '充值密钥');
-  const form = document.querySelector('#rechargeKeyForm');
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const fd = new FormData(form);
-    const body = {amount: fd.get('amount'), count: fd.get('count'), note: fd.get('note'), expires_days: fd.get('duration_days')};
-    try{
-      const r = await api('/api/admin/recharge-keys/create', {method:'POST', body});
-      const list = r.keys || [];
-      if(list.length) await copyText(list.join('\n'));
-      await appAlert((r.message || '充值密钥已生成') + (list.length ? '\n已复制到剪贴板。' : ''), {title:'生成完成'});
-      await loadAdminRecharge();
-    }catch(err){ show(err.message, true); }
-  };
+  initRechargeKeyModalForm();
 }
 
 let ledgerFilter = { book: 'cash', category: '', range: '30', q: '', userId: 0 };
@@ -2735,9 +2753,9 @@ async function providerPlanForm(id){
     plan = all.find(p => Number(p.id) === Number(id)) || plan;
   }
   const nodeOpts = nodes.map(n => `<option value="${n.id}"${Number(plan.node_id) === Number(n.id) ? ' selected' : ''}>${esc(n.name)}（${esc(n.region)}）</option>`).join('');
-  document.body.insertAdjacentHTML('beforeend', `<div class="modal-backdrop" id="providerPlanModal" role="dialog" aria-modal="true" onclick="if(event.target===this)closeProviderPlan()">
+  document.body.insertAdjacentHTML('beforeend', `<div class="modal-backdrop modal-center" id="providerPlanModal" role="dialog" aria-modal="true" aria-labelledby="providerPlanTitle" onclick="if(event.target===this)closeProviderPlan()">
     <section class="modal-page card app-dialog">
-      <div class="section-title modal-title"><div><h2>${id ? '编辑套餐' : '上架套餐'}</h2><p>价格由你定，平台抽成见收益页</p></div></div>
+      <div class="section-title modal-title"><div><h2 id="providerPlanTitle">${id ? '编辑套餐' : '上架套餐'}</h2><p>价格由你定，平台抽成见收益页</p></div></div>
       <form id="providerPlanForm" class="grid">
         <div><label>节点</label><select name="node_id">${nodeOpts}</select></div>
         <div><label>名称</label><input name="name" value="${esc(plan.name || '')}" maxlength="40" required></div>
@@ -3217,9 +3235,9 @@ async function nnPay(){
   if(!nnState.region || !nnState.nodeId || !nnState.planId) return;
   const plan = ((window.__nnData || {}).plans || []).find(p => Number(p.id) === Number(nnState.planId)) || {};
   const node = ((window.__nnData || {}).nodes || []).find(n => Number(n.id) === Number(nnState.nodeId)) || {};
-  document.body.insertAdjacentHTML('beforeend', `<div class="modal-backdrop" id="nnPayModal" role="dialog" aria-modal="true" onclick="if(event.target===this)nnPayClose()">
+  document.body.insertAdjacentHTML('beforeend', `<div class="modal-backdrop modal-center" id="nnPayModal" role="dialog" aria-modal="true" aria-labelledby="nnPayTitle" onclick="if(event.target===this)nnPayClose()">
     <section class="modal-page card app-dialog">
-      <div class="section-title modal-title"><div><h2>确认开通</h2><p>支付成功后立即生效</p></div></div>
+      <div class="section-title modal-title"><div><h2 id="nnPayTitle">确认开通</h2><p>支付成功后立即生效</p></div></div>
       <div class="nn-pay-modal-rows" id="nnPayRows">
         <div><span>地区</span><b>${esc(nnState.region)}</b></div>
         <div><span>实例</span><b>${esc(node.name || '')}</b></div>
@@ -4073,7 +4091,7 @@ ${trafficLimit > 0 ? `<div class="tunnel-usage"><div class="tunnel-usage-label">
         </section>
         </div>
       </div>
-      <div id="portsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="portsModalTitle" onclick="if(event.target===this)closePortsModal()">
+      <div id="portsModal" class="modal-backdrop modal-center hidden" role="dialog" aria-modal="true" aria-labelledby="portsModalTitle" onclick="if(event.target===this)closePortsModal()">
         <section class="modal-page card ports-modal">
           <div class="section-title modal-title">
             <div><div class="section-kicker">RESOURCE POOL</div><h2 id="portsModalTitle">${stIcon('port')}端口资源</h2><p>共 ${ps.total || 0} 个 · 可用 ${ps.free || 0} 个 · 已用 ${ps.used || 0} 个；黄色表示已分配给隧道。</p></div>
@@ -4677,7 +4695,7 @@ async function loadAdmin(section=currentAdminSection){
       <td>${p.bandwidth_limit_mbs ? p.bandwidth_limit_mbs + ' MB/s' : '不限'}</td>
       <td><span class="status-badge ${p.active ? 'ok' : 'bad'}"><i></i>${p.active ? '上架' : '下架'}</span></td>
       <td class="actions node-actions"><button type="button" class="node-action" onclick="editPlan(${p.id})">编辑</button><button type="button" class="node-action" onclick="planToggle(${p.id})">${p.active ? '下架' : '上架'}</button><button type="button" class="node-action node-action-danger" onclick="planDelete(${p.id})">删除</button></td>
-    </tr>`).join('') || '<tr><td colspan="9" class="muted">还没有套餐，先在上方创建</td></tr>';
+    </tr>`).join('') || '<tr><td colspan="9" class="muted">还没有套餐，点「新建套餐」创建</td></tr>';
   const orderStatusText = {pending:'待支付', paid:'已支付', cancelled:'已取消', expired:'已过期', refunded:'已退款'};
   window.__adminOrderList = orderList;
   window.__adminOrderStatusText = orderStatusText;
@@ -4702,23 +4720,27 @@ async function loadAdmin(section=currentAdminSection){
       <table><thead><tr><th>序号</th><th>订单号</th><th>用户</th><th>类型</th><th>套餐 / 内容</th><th>金额</th><th>实付</th><th>状态</th><th>支付方式</th><th>创建时间</th><th>操作</th></tr></thead><tbody id="adminOrderBody">${orderList.map((o, i) => orderRowHtml(o, i)).join('') || '<tr><td colspan="11" class="muted">暂无订单</td></tr>'}</tbody></table>
     </section>`;
   const plansHtml = `
-    <section class="card" id="plans"><div class="section-title"><h2>${stIcon('license')}套餐模板</h2><p>用户按套餐在线购买，支付成功后自动分配端口与有效期</p></div>
-    <form id="planForm" class="grid">
-      <input type="hidden" name="id" value="">
-      <div><label>套餐名称</label><input name="name" placeholder="例如 入门版 / 专业版" required></div>
-      <div><label>价格（元）</label><input name="price" type="number" value="100" min="0" step="0.01"><span class="muted small">用户购买时从余额扣除的金额</span></div>
-      <div><label>适用节点</label><select name="node_id"><option value="0">全部节点（通用）</option>${nodeOptions(data.nodes || [])}</select><span class="muted small">绑定后用户只能在该节点购买此套餐</span></div>
-      <div><label>计费方式</label><select name="billing_mode"><option value="time">时间模式（按天）</option><option value="traffic">流量模式（按 GB）</option></select></div>
-      <div><label>有效期（天）</label><input name="duration_days" type="number" value="30" min="0" max="30"><span class="muted small">仅时间套餐需要；流量套餐用完为止，不用填</span></div>
-      <div><label>端口数</label><input name="max_ports" type="number" value="5" min="0" max="100"></div>
-      <div><label>流量额度 GB</label><input name="traffic_limit_gb" type="number" value="0" min="0" step="0.1"><span class="muted small">流量模式必填；时间模式可选填（0 表示不限量）</span></div>
-      <div><label>速率 MB/s</label><input name="bandwidth_limit_mbs" type="number" value="0" min="0" step="0.1"><span class="muted small">0 表示不限</span></div>
-      <div><label>排序</label><input name="sort_order" type="number" value="0"><span class="muted small">数字越小越靠前</span></div>
-      <div><label>备注</label><input name="note" placeholder="套餐说明，展示给用户"></div>
-      <div style="grid-column:1/-1"><label>公平使用说明</label><textarea name="fair_use_note" rows="2" placeholder="例如：标称不限量，月流量超过 1TB 将限速"></textarea></div>
-      <div class="form-actions" style="grid-column:1/-1"><button>保存套餐</button><button type="button" class="secondary" onclick="resetPlanForm()">清空</button></div>
-    </form></section>
-    <section class="card"><div class="section-title"><div><h2>${stIcon('license')}套餐列表</h2><p>共 ${plansList.length} 个套餐</p></div></div><table><thead><tr><th>序号</th><th>名称</th><th>价格</th><th>端口</th><th>计费</th><th>有效期 / 额度</th><th>速率</th><th>状态</th><th>操作</th></tr></thead><tbody>${planRows}</tbody></table></section>
+    <section class="card" id="plans"><div class="section-title"><div><h2>${stIcon('license')}套餐列表</h2><p>共 ${plansList.length} 个套餐</p></div><button type="button" onclick="openPlanModal()">新建套餐</button></div><table><thead><tr><th>序号</th><th>名称</th><th>价格</th><th>端口</th><th>计费</th><th>有效期 / 额度</th><th>速率</th><th>状态</th><th>操作</th></tr></thead><tbody>${planRows}</tbody></table></section>
+    <div id="planModal" class="modal-backdrop modal-center hidden" role="dialog" aria-modal="true" aria-labelledby="planModalTitle" onclick="if(event.target===this)closePlanModal()">
+      <section class="modal-page card node-edit-modal" style="width:min(760px,100%)">
+        <div class="section-title modal-title"><div><h2 id="planModalTitle">${stIcon('license')}套餐模板</h2><p>用户按套餐在线购买，支付成功后自动分配端口与有效期</p></div><button type="button" class="secondary modal-close" onclick="closePlanModal()" aria-label="关闭">关闭 ×</button></div>
+        <form id="planForm" class="grid">
+          <input type="hidden" name="id" value="">
+          <div><label>套餐名称</label><input name="name" placeholder="例如 入门版 / 专业版" required></div>
+          <div><label>价格（元）</label><input name="price" type="number" value="100" min="0" step="0.01"><span class="muted small">用户购买时从余额扣除的金额</span></div>
+          <div><label>适用节点</label><select name="node_id"><option value="0">全部节点（通用）</option>${nodeOptions(data.nodes || [])}</select><span class="muted small">绑定后用户只能在该节点购买此套餐</span></div>
+          <div><label>计费方式</label><select name="billing_mode"><option value="time">时间模式（按天）</option><option value="traffic">流量模式（按 GB）</option></select></div>
+          <div><label>有效期（天）</label><input name="duration_days" type="number" value="30" min="0" max="30"><span class="muted small">仅时间套餐需要；流量套餐用完为止，不用填</span></div>
+          <div><label>端口数</label><input name="max_ports" type="number" value="5" min="0" max="100"></div>
+          <div><label>流量额度 GB</label><input name="traffic_limit_gb" type="number" value="0" min="0" step="0.1"><span class="muted small">流量模式必填；时间模式可选填（0 表示不限量）</span></div>
+          <div><label>速率 MB/s</label><input name="bandwidth_limit_mbs" type="number" value="0" min="0" step="0.1"><span class="muted small">0 表示不限</span></div>
+          <div><label>排序</label><input name="sort_order" type="number" value="0"><span class="muted small">数字越小越靠前</span></div>
+          <div><label>备注</label><input name="note" placeholder="套餐说明，展示给用户"></div>
+          <div style="grid-column:1/-1"><label>公平使用说明</label><textarea name="fair_use_note" rows="2" placeholder="例如：标称不限量，月流量超过 1TB 将限速"></textarea></div>
+          <div class="form-actions" style="grid-column:1/-1"><button type="submit">保存套餐</button><button type="button" class="secondary" onclick="closePlanModal()">取消</button></div>
+        </form>
+      </section>
+    </div>
     
     ${data.software_license_authority ? `<section class="card" id="software-licenses"><div class="section-title"><h2>${stIcon('license')}服务器软件授权码</h2><p>卖家后台使用：先批量生成授权码发给客户；客户输入授权码后自动绑定他的部署服务器。</p></div><form id="softwareLicenseForm" class="grid">
       <div><label>生成数量</label><input name="count" type="number" value="1" min="1" max="500"></div>
@@ -4729,18 +4751,8 @@ async function loadAdmin(section=currentAdminSection){
     </form><p class="panel-note small">客户不需要提供机器码；首次激活时授权服务器会自动绑定机器。批量生成后会自动复制并下载 txt。</p>
     <table><thead><tr><th>序号</th><th>授权码</th><th>备注</th><th>套餐</th><th>绑定机器</th><th>到期</th><th>状态</th><th>操作</th></tr></thead><tbody>${softwareKeyRows}</tbody></table></section>` : ''}`;
   const usersHtml = `
-    <section class="card"><div class="section-title"><h2>${stIcon('userPlus')}创建用户</h2><p>管理员直开账号，可指定接入节点</p></div><form id="createUserForm" class="grid">
-      <div><label>用户名</label><input name="username" required oninput="setAccountNameHint(this,'createUsernameHint','用户名')"><span id="createUsernameHint" class="small hidden" style="color:#dc2626"></span></div>
-      <div><label>初始密码</label><input name="password" type="password" required></div>
-      <div><label>邮箱</label><input name="email" type="email" placeholder="user@example.com（用于找回密码）"></div>
-      <div><label>接入节点</label><select name="node_id" required>${adminNodeOptions}</select></div>
-      <div><label>端口数量</label><input name="max_ports" type="number" value="5" min="1" max="100"></div>
-      <div><label>今日流量上限 GB</label><input name="traffic_limit_gb" type="number" value="0" min="0" step="0.1"><span class="muted small">0 表示不限</span></div>
-      <div><label>速率策略 MB/s</label><input name="bandwidth_limit_mbs" type="number" value="0" min="0" step="0.1"><span class="muted small">0 表示不限；仅后台可见</span></div>
-      <div><label>有效期天数</label><input name="expires_days" type="number" value="30" min="0" max="3650"><span class="muted small">0 表示永不过期</span></div>
-      <div style="align-self:end"><button>创建</button></div>
-    </form></section>
-    <section class="card" id="users"><div class="section-title"><h2>${stIcon('users')}用户列表</h2><p>管理状态、续期和删除账号</p></div>
+    
+    <section class="card" id="users"><div class="section-title"><div><h2>${stIcon('users')}用户列表</h2><p>管理状态、续期和删除账号</p></div><button type="button" onclick="openCreateUserModal()">创建用户</button></div>
       <form id="adminUserFilterForm" class="grid admin-user-filters">
         <div><label for="adminUserSearch">搜索用户</label><input id="adminUserSearch" name="search" value="${esc(adminUserSearch)}" placeholder="用户名、ID"></div>
         <div><label for="adminUserNode">接入节点</label><select id="adminUserNode" name="node"><option value="">全部节点</option>${(data.nodes || []).map(n => `<option value="${n.id}" ${String(n.id)===String(adminUserNode)?'selected':''}>${esc(n.region)} / ${esc(n.name)}</option>`).join('')}</select></div>
@@ -4748,6 +4760,22 @@ async function loadAdmin(section=currentAdminSection){
         <div class="form-actions"><button type="submit">筛选</button><button type="button" class="secondary" id="adminUserFilterReset">重置</button></div>
       </form>
       <p class="muted small">当前 ${filteredUsers.length} 个用户符合条件，共 ${allUsers.length} 个用户。</p><table><thead><tr><th>序号</th><th>用户</th><th>邮箱</th><th>角色</th><th>余额</th><th>接入节点</th><th>端口</th><th>隧道</th><th>流量/速率策略</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>${paginationHtml('users', usersPage, filteredUsers.length, ADMIN_PAGE_SIZE)}</section>
+    <div id="createUserModal" class="modal-backdrop modal-center hidden" role="dialog" aria-modal="true" aria-labelledby="createUserModalTitle" onclick="if(event.target===this)closeCreateUserModal()">
+      <section class="modal-page card node-edit-modal" style="width:min(640px,100%)">
+        <div class="section-title modal-title"><div><h2 id="createUserModalTitle">${stIcon('userPlus')}创建用户</h2><p>管理员直开账号，可指定接入节点</p></div><button type="button" class="secondary modal-close" onclick="closeCreateUserModal()" aria-label="关闭">关闭 ×</button></div>
+        <form id="createUserForm" class="grid">
+          <div><label>用户名</label><input name="username" required oninput="setAccountNameHint(this,'createUsernameHint','用户名')"><span id="createUsernameHint" class="small hidden" style="color:#dc2626"></span></div>
+          <div><label>初始密码</label><input name="password" type="password" required></div>
+          <div><label>邮箱</label><input name="email" type="email" placeholder="user@example.com（用于找回密码）"></div>
+          <div><label>接入节点</label><select name="node_id" required>${adminNodeOptions}</select></div>
+          <div><label>端口数量</label><input name="max_ports" type="number" value="5" min="1" max="100"></div>
+          <div><label>今日流量上限 GB</label><input name="traffic_limit_gb" type="number" value="0" min="0" step="0.1"><span class="muted small">0 表示不限</span></div>
+          <div><label>速率策略 MB/s</label><input name="bandwidth_limit_mbs" type="number" value="0" min="0" step="0.1"><span class="muted small">0 表示不限；仅后台可见</span></div>
+          <div><label>有效期天数</label><input name="expires_days" type="number" value="30" min="0" max="3650"><span class="muted small">0 表示永不过期</span></div>
+          <div class="form-actions" style="grid-column:1/-1"><button type="submit">创建</button><button type="button" class="secondary" onclick="closeCreateUserModal()">取消</button></div>
+        </form>
+      </section>
+    </div>
     <div id="adminLimitsModal" class="modal-backdrop modal-center hidden" role="dialog" aria-modal="true" aria-labelledby="adminLimitsTitle" onclick="if(event.target===this)closeAdminLimits()">
       <section class="modal-page card admin-limits-modal">
         <div class="section-title modal-title">
@@ -4843,6 +4871,7 @@ async function loadAdmin(section=currentAdminSection){
       if(userHint){ show(userHint, true); return; }
       try{
         const r = await api('/api/admin/users/create', {method:'POST', body:Object.fromEntries(fd)});
+        closeCreateUserModal();
         await loadAdmin();
         show(r.message || '用户已创建');
       }catch(err){ show(err.message, true); }
@@ -4856,6 +4885,7 @@ async function loadAdmin(section=currentAdminSection){
       if(body.billing_mode === 'traffic') body.duration_days = '0';
       try{
         const r = await api('/api/admin/plans/save', {method:'POST', body});
+        closePlanModal();
         await loadAdmin();
         show(r.message || '套餐已保存');
       }catch(err){ show(err.message, true); }
@@ -5086,6 +5116,27 @@ function closeUserPlans(){
   if(el) el.remove();
 }
 
+
+function openCreateUserModal(){
+  const m = document.querySelector('#createUserModal');
+  if(!m) return;
+  const f = m.querySelector('#createUserForm');
+  if(f) f.reset();
+  m.classList.remove('hidden');
+  const first = m.querySelector('input[name="username"]');
+  if(first) setTimeout(() => first.focus(), 60);
+}
+function closeCreateUserModal(){ document.querySelector('#createUserModal')?.classList.add('hidden'); }
+function openPlanModal(){
+  const m = document.querySelector('#planModal');
+  if(!m) return;
+  resetPlanForm();
+  m.classList.remove('hidden');
+  const first = m.querySelector('input[name="name"]');
+  if(first) setTimeout(() => first.focus(), 60);
+}
+function closePlanModal(){ document.querySelector('#planModal')?.classList.add('hidden'); }
+
 function resetPlanForm(){
   const f = document.querySelector('#planForm');
   if(!f) return;
@@ -5098,7 +5149,7 @@ function resetPlanForm(){
   f.elements.traffic_limit_gb.value = '0';
   f.elements.bandwidth_limit_mbs.value = '0';
   f.elements.sort_order.value = '0';
-  f.elements.active.value = '1';
+  if(f.elements.active) f.elements.active.value = '1';
   f.elements.fair_use_note.value = '';
   f.elements.node_id.value = '0';
 }
@@ -5121,7 +5172,9 @@ function editPlan(id){
   if(f.elements.frps_version) f.elements.frps_version.value = p.frps_version || '';
   f.elements.fair_use_note.value = p.fair_use_note || '';
   f.elements.node_id.value = p.node_id || 0;
-  f.scrollIntoView({behavior:'smooth', block:'center'});
+  const modal = document.querySelector('#planModal');
+  if(modal){ modal.classList.remove('hidden'); const nameEl = f.querySelector('input[name="name"]'); if(nameEl) setTimeout(() => nameEl.focus(), 60); }
+  else f.scrollIntoView({behavior:'smooth', block:'center'});
 }
 async function adminAdjustPoints(id, username){
   const raw = await appPrompt(`调整 ${username} 的余额（正数增加，负数扣减，单位元）`, '100.00', {title:'调整余额'});
@@ -5785,9 +5838,9 @@ function adminPaymentCardHtml(pay){
       </div>
       <div class="form-actions span-2"><button type="submit">保存设置</button></div>
     </form>
-    <div id="alipayConfigModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" onclick="if(event.target===this)closePayConfig('alipay')">
+    <div id="alipayConfigModal" class="modal-backdrop modal-center hidden" role="dialog" aria-modal="true" aria-labelledby="alipayConfigTitle" onclick="if(event.target===this)closePayConfig('alipay')">
       <section class="modal-page card">
-        <div class="section-title modal-title"><div><h2>支付宝配置</h2><p>电脑网站支付，需应用私钥与支付宝公钥。</p></div><button type="button" class="secondary modal-close" onclick="closePayConfig('alipay')">关闭 ×</button></div>
+        <div class="section-title modal-title"><div><h2 id="alipayConfigTitle">支付宝配置</h2><p>电脑网站支付，需应用私钥与支付宝公钥。</p></div><button type="button" class="secondary modal-close" onclick="closePayConfig('alipay')">关闭 ×</button></div>
         <form id="alipayConfigForm" class="settings-form form-grid">
           <div class="span-2"><label>App ID</label><input name="alipay_app_id" value="${esc(pay.alipay_app_id || '')}" placeholder="2021000000000000"></div>
           <div class="span-2"><label>网关</label><input name="alipay_gateway" value="${esc(pay.alipay_gateway || 'https://openapi.alipay.com/gateway.do')}"><span class="muted small">沙箱：https://openapi-sandbox.dl.alipaydev.com/gateway.do</span></div>
@@ -5797,9 +5850,9 @@ function adminPaymentCardHtml(pay){
         </form>
       </section>
     </div>
-    <div id="wechatConfigModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" onclick="if(event.target===this)closePayConfig('wechat')">
+    <div id="wechatConfigModal" class="modal-backdrop modal-center hidden" role="dialog" aria-modal="true" aria-labelledby="wechatConfigTitle" onclick="if(event.target===this)closePayConfig('wechat')">
       <section class="modal-page card">
-        <div class="section-title modal-title"><div><h2>微信支付配置</h2><p>H5 支付，需要商户号与 API 密钥。</p></div><button type="button" class="secondary modal-close" onclick="closePayConfig('wechat')">关闭 ×</button></div>
+        <div class="section-title modal-title"><div><h2 id="wechatConfigTitle">微信支付配置</h2><p>H5 支付，需要商户号与 API 密钥。</p></div><button type="button" class="secondary modal-close" onclick="closePayConfig('wechat')">关闭 ×</button></div>
         <form id="wechatConfigForm" class="settings-form form-grid">
           <div class="span-2"><label>AppID</label><input name="wechat_appid" value="${esc(pay.wechat_appid || '')}" placeholder="wx0000000000000000"></div>
           <div class="span-2"><label>商户号</label><input name="wechat_mch_id" value="${esc(pay.wechat_mch_id || '')}" placeholder="1600000000"></div>
@@ -5957,7 +6010,7 @@ function adminNotifyCardHtml(notify){
       </div>
       <input type="hidden" name="notify_type" id="notifyTypeSelect" value="${esc(cur)}">
       <div class="form-actions"><button type="submit">保存设置</button><button type="button" class="secondary" onclick="sendNotifyTest()">发送测试通知</button></div>
-      <div id="notifyConfigModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="notifyConfigTitle" onclick="if(event.target===this)closeNotifyConfig()">
+      <div id="notifyConfigModal" class="modal-backdrop modal-center hidden" role="dialog" aria-modal="true" aria-labelledby="notifyConfigTitle" onclick="if(event.target===this)closeNotifyConfig()">
         <section class="modal-page card notify-config-modal">
           <div class="section-title modal-title"><div><h2 id="notifyConfigTitle">渠道配置</h2><p>填写所选渠道的参数，点「保存设置」后生效。</p></div><button type="button" class="secondary modal-close" onclick="closeNotifyConfig()">关闭 ×</button></div>
           <div class="notify-config">${groups}</div>

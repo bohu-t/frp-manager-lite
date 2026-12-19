@@ -2738,3 +2738,19 @@ html[data-theme="dark"] .docs-card .docs-body{color:#e2e8f0}
 :root[data-theme="dark"] .frpc-install-cmd{background:#0f172a;border-color:#334155}
 :root[data-theme="dark"] .frpc-install-cmd code{color:#cbd5e1}
 @media(max-width:760px){.frpc-install-card{width:100%}}
+
+/* ---- 统一居中模态：所有 modal-backdrop 居中，弹窗统一圆角/内边距/按钮 ---- */
+.modal-backdrop.modal-center{align-items:center;justify-content:center;padding:clamp(16px,4vh,48px) 18px}
+.modal-backdrop.modal-center>.modal-page{max-height:calc(100dvh - clamp(32px,8vh,96px));overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.modal-backdrop.modal-center .modal-title{align-items:flex-start}
+.modal-backdrop.modal-center .app-dialog{width:min(92vw,460px);max-width:460px}
+.modal-backdrop.modal-center .app-dialog-message{margin:4px 0 18px}
+.modal-backdrop.modal-center .app-dialog-actions{justify-content:flex-end;gap:10px}
+.modal-backdrop.modal-center .form-actions{justify-content:flex-end;gap:10px;margin-top:4px}
+.modal-backdrop.modal-center .form-actions .danger{background:#dc2626;border-color:#dc2626;color:#fff}
+.modal-backdrop.modal-center .form-actions .danger:hover{background:#b91c1c;border-color:#b91c1c;color:#fff}
+@media(max-width:760px){
+  .modal-backdrop.modal-center{padding:12px}
+  .modal-backdrop.modal-center>.modal-page{max-height:calc(100dvh - 24px);padding:18px}
+  .modal-backdrop.modal-center .modal-title .modal-close{width:100%}
+}
