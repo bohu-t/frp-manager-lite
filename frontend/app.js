@@ -3909,6 +3909,8 @@ function bindUserTunnelForm(){
 }
 
 function switchConfigNode(nodeId){
+  const verInp = document.querySelector('#cfgFrpcVersion');
+  if(verInp){ verInp.value = ''; verInp.dispatchEvent(new Event('input')); }
   document.querySelectorAll('[data-cfg]').forEach(a => {
     const base = a.getAttribute('data-cfg') === 'frpc' ? '/config/frpc.toml' : '/config/deploy-frpc.sh';
     const token = a.getAttribute('data-token') || '';
@@ -4296,6 +4298,8 @@ ${trafficLimit > 0 ? `<div class="tunnel-usage"><div class="tunnel-usage-label">
     const deployCmd = userDeployScriptCommand(data.user);
     const cfgQuery = defaultNodeId ? ('?node_id=' + defaultNodeId) : '';
     const deployQuery = defaultNodeId ? ('node_id=' + defaultNodeId) : '';
+    const defaultCfgNode = cfgNodes.find(n => Number(n.id) === defaultNodeId) || {};
+    const nodeFrpsVer = String(defaultCfgNode.frps_version || '').trim();
     app.innerHTML = appLayoutHtml(`
       ${nodeSel}
       <div class="config-grid">
@@ -4307,7 +4311,7 @@ ${trafficLimit > 0 ? `<div class="tunnel-usage"><div class="tunnel-usage-label">
         <section class="card config-dl-card">
           <div class="section-title"><div><div class="section-kicker">DEPLOY</div><h2>${stIcon('script')}部署脚本</h2></div></div>
           <p class="muted small">在客户端服务器上执行，自动安装 frpc、写入配置并注册服务。</p>
-          <div class="frpc-version-row"><label>frpc 版本</label><input id="cfgFrpcVersion" placeholder="留空用默认版本，如 0.66.0" value=""></div>
+          <div class="frpc-version-row"><label>frpc 版本</label><input id="cfgFrpcVersion" placeholder="${nodeFrpsVer ? '跟随节点 frps 版本 ' + esc(nodeFrpsVer) : '留空跟随节点 frps 版本'}" value=""><span class="muted small">${nodeFrpsVer ? '默认与节点 frps 同版本（' + esc(nodeFrpsVer) + '），可手动覆盖' : '节点尚未探测到 frps 版本，将用面板默认版本，可手动填写'}</span></div>
           <a class="config-option" id="cfgDeployLink" data-cfg="deploy" data-token="${esc(data.user?.token || '')}" href="${esc(deployUrl)}${deployUrl.includes('?') ? '&' : '?'}${deployQuery}"><span class="config-option-icon">${QICON_TUNNEL}</span><span class="config-option-copy"><b>下载 deploy-frpc.sh</b><small>一键安装并启动 frpc，内置同步 agent</small></span></a>
           ${deployCmd ? `<div class="copy-line"><code id="cfgCmd" data-base="${esc(deployCmd)}">${esc(deployCmd)}${deployQuery ? (deployCmd.includes('?') ? '&' : '?') + deployQuery : ''}</code><button type="button" class="copy-inline" data-copy-address="${esc(deployCmd)}${deployQuery ? (deployCmd.includes('?') ? '&' : '?') + deployQuery : ''}">复制</button></div>` : ''}
         </section>

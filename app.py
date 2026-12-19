@@ -4624,6 +4624,14 @@ def tunnel_config(user: sqlite3.Row, node: sqlite3.Row, tunnels: list[sqlite3.Ro
     return "\n".join(lines)
 
 
+def node_frpc_version(node: sqlite3.Row | dict[str, Any]) -> str:
+    """frpc 版本跟随所在节点 frps 的真实版本；节点未探测到版本时回退面板默认。"""
+    ver = str(row_val(node, "frps_version", "") or "").strip()
+    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?", ver):
+        return ver
+    return FRP_CLIENT_VERSION
+
+
 def frpc_deploy_script(config: str, frp_version: str = FRP_CLIENT_VERSION, panel_url: str = "",
                        agent_token: str = "", agent_plan_id: int = 0, agent_node_id: int = 0) -> str:
     cfg_b64 = base64.b64encode(config.encode("utf-8")).decode("ascii")
@@ -7353,7 +7361,7 @@ class Handler(BaseHTTPRequestHandler):
                 audit("admin_tunnel_create", admin, target["node_id"], item["remote_port"] or None, item["proxy_type"], f"target={target['username']} {item['name']} -> {item['local_ip']}:{item['local_port']}")
             audit("admin_frpc_config_download", admin, target["node_id"], None, "", f"target={target['username']} after_create={len(created)}")
             base_url = f"http://{self.headers.get('Host', '')}".strip().rstrip("/")
-            script = frpc_deploy_script(cfg, panel_url=base_url, agent_token=str(target["token"] or ""), agent_node_id=int(target["node_id"] or 0))
+            script = frpc_deploy_script(cfg, node_frpc_version(node), panel_url=base_url, agent_token=str(target["token"] or ""), agent_node_id=int(target["node_id"] or 0))
             self.send_json({"ok": True, "message": f"已创建 {len(created)} 个隧道并生成 frpc 配置和部署脚本", "created": created, "filename": f"frpc-{target['username']}.toml", "config": cfg, "script_filename": f"deploy-frpc-{target['username']}.sh", "deploy_script": script})
         except sqlite3.IntegrityError:
             self.send_json({"ok": False, "error": "隧道名称或公网端口已被使用"}, 400)
@@ -7611,7 +7619,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"ok": False, "error": "实例不存在或不属于当前账号"}, 403)
                 return
             text = tunnel_config(user, node, tunnels)
-            self.send_json({"ok": True, "config": text, "frpc_version": FRP_CLIENT_VERSION})
+            self.send_json({"ok": True, "config": text, "frpc_version": node_frpc_version(node)})
             return
         if path == "/api/me":
             user = self.current_user
@@ -10278,13 +10286,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": False, "error": "实例不存在或不属于当前账号"}, 403)
             return
         cfg = tunnel_config(user, node, tunnels)
-        # 自定义 frpc 版本：?frp_version=x.y.z 覆盖默认（也支持面板设置/节点的 frp_version）
+        # frpc 版本跟随所在节点的 frps 真实版本；?frp_version=x.y.z 仍可手动覆盖
         vq = urllib.parse.parse_qs(urlparse(self.path).query)
         want_ver = str((vq.get("frp_version") or [""])[0] or "").strip()
-        if not want_ver:
-            want_ver = str(row_val(node, "frp_version", "") or "").strip() or FRP_CLIENT_VERSION
-        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?", want_ver):
-            want_ver = FRP_CLIENT_VERSION
+        if not want_ver or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?", want_ver):
+            want_ver = node_frpc_version(node)
         base_url = f"http://{self.headers.get('Host', '')}".strip().rstrip("/")
         script = frpc_deploy_script(cfg, want_ver, panel_url=base_url, agent_token=str(user["token"] or ""), agent_plan_id=plan_id, agent_node_id=node_id)
         self.send_body(script.encode(), 200, "application/x-sh; charset=utf-8", {"Content-Disposition": 'attachment; filename="deploy-frpc.sh"'})
