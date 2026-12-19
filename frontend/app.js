@@ -5507,7 +5507,7 @@ function renderNodeWizard(){
   const d = nodeWizard.draft;
   const step = nodeWizard.step;
   const body = step === 1 ? nodeWizardStep1(d) : (step === 2 ? nodeWizardStep2(d) : (step === 3 ? nodeWizardStep3(d) : nodeWizardStep4()));
-  document.body.insertAdjacentHTML('beforeend', `<div class="modal-backdrop modal-center" id="nodeWizardModal" role="dialog" aria-modal="true" onclick="if(event.target===this)closeNodeWizard()">
+  document.body.insertAdjacentHTML('beforeend', `<div class="modal-backdrop modal-center" id="nodeWizardModal" role="dialog" aria-modal="true">
     <section class="modal-page card node-wizard" id="nodeWizard">
       <div class="section-title modal-title"><div><h2>新增节点</h2><p>每个节点独立端口池和 token，填完信息后生成一键部署脚本</p></div><button type="button" class="secondary modal-close" onclick="closeNodeWizard()">关闭 ×</button></div>
       ${nodeWizardStepper()}
